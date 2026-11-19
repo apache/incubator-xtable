@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -284,6 +286,9 @@ public class TestDeltaDeletionVectorReader {
       raf.seek(position);
       raf.write(value ^ 0xFF);
     }
+    // the local file system keeps a .crc side file, which would fail the read before Delta's own
+    // checksum is checked
+    Files.delete(Paths.get(tablePath.toUri().getPath(), ".corrupt.bin.crc"));
     DeletionVectorDescriptor descriptor =
         DeletionVectorDescriptor.onDiskWithAbsolutePath(
             file.toString(),
@@ -293,7 +298,12 @@ public class TestDeltaDeletionVectorReader {
             Option.empty());
     Supplier<PrimitiveIterator.OfLong> supplier =
         DeltaDeletionVectorReader.ordinalsSupplier(descriptor, tablePath, () -> hadoopConf);
-    assertThrows(ReadException.class, supplier::get);
+    ReadException exception = assertThrows(ReadException.class, supplier::get);
+    Throwable cause = exception;
+    while (cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    assertTrue(cause.getMessage().contains("CRC checksum verification failed"), cause.getMessage());
   }
 
   @Test
