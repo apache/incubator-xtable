@@ -18,16 +18,19 @@
  
 package org.apache.xtable.delta;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.Mockito.spy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
-import java.util.Iterator;
+import java.util.PrimitiveIterator;
 import java.util.UUID;
+import java.util.stream.LongStream;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
@@ -43,6 +46,7 @@ import org.apache.spark.sql.delta.deletionvectors.RoaringBitmapArrayFormat;
 
 import scala.Option;
 
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.storage.InternalDeletionVector;
 
 class TestDeltaActionsConverter {
@@ -94,53 +98,67 @@ class TestDeltaActionsConverter {
     Arrays.stream(ordinals).forEach(rbm::add);
     byte[] bytes = rbm.serializeAsByteArray(RoaringBitmapArrayFormat.Portable());
     DeletionVectorDescriptor deletionVector =
-        DeletionVectorDescriptor.inlineInLog(bytes, cardinality);
+        DeletionVectorDescriptor.inlineInLog(bytes, ordinals.length);
 
     InternalDeletionVector internalDeletionVector =
         actionsConverter.extractDeletionVector(
-            mockSnapshot(new Configuration()), addFile(dataFilePath, deletionVector));
-    assertDeletionVector(internalDeletionVector, "", bytes.length);
+            mockSnapshot(), addFile(dataFilePath, deletionVector));
+    assertDeletionVector(internalDeletionVector, "", bytes.length, ordinals.length);
+    assertArrayEquals(ordinals, toArray(internalDeletionVector.ordinalsIterator()));
+  }
+
+  @Test
+  void unsupportedStorageTypeFailsOnExtraction() {
+    DeletionVectorDescriptor deletionVector =
+        new DeletionVectorDescriptor(
+            "x", "unknown", Option.empty(), size, cardinality, Option.empty());
+    assertThrows(
+        NotSupportedException.class,
+        () ->
+            DeltaActionsConverter.getInstance()
+                .extractDeletionVector(mockSnapshot(), addFile(dataFilePath, deletionVector)));
   }
 
   private void assertOnDiskDeletionVectorExtracted(
       DeletionVectorDescriptor deletionVector, String expectedDeleteFilePath) {
-    DeltaActionsConverter actionsConverter = spy(DeltaActionsConverter.getInstance());
-    Configuration conf = new Configuration();
-    Snapshot snapshot = mockSnapshot(conf);
-    Mockito.doReturn(ordinals)
-        .when(actionsConverter)
-        .parseOrdinalFile(conf, new Path(expectedDeleteFilePath), size, offset);
-
+    Snapshot snapshot = mockSnapshot();
     InternalDeletionVector internalDeletionVector =
-        actionsConverter.extractDeletionVector(snapshot, addFile(dataFilePath, deletionVector));
-    assertDeletionVector(internalDeletionVector, expectedDeleteFilePath, size);
+        DeltaActionsConverter.getInstance()
+            .extractDeletionVector(snapshot, addFile(dataFilePath, deletionVector));
+    assertDeletionVector(internalDeletionVector, expectedDeleteFilePath, size, cardinality);
+    // the deletion vector file is not opened, and no configuration is created to open it, until
+    // the ordinals are requested
+    verify(snapshot.deltaLog(), never()).newDeltaHadoopConf();
   }
 
   private AddFile addFile(String path, DeletionVectorDescriptor deletionVector) {
     return new AddFile(path, null, size, time, dataChange, stats, null, deletionVector);
   }
 
-  private Snapshot mockSnapshot(Configuration conf) {
+  private Snapshot mockSnapshot() {
     Snapshot snapshot = Mockito.mock(Snapshot.class);
     DeltaLog deltaLog = Mockito.mock(DeltaLog.class);
     when(snapshot.deltaLog()).thenReturn(deltaLog);
     when(deltaLog.dataPath()).thenReturn(new Path(basePath));
-    when(deltaLog.newDeltaHadoopConf()).thenReturn(conf);
+    when(deltaLog.newDeltaHadoopConf()).thenReturn(new Configuration());
     return snapshot;
   }
 
   private void assertDeletionVector(
       InternalDeletionVector internalDeletionVector,
       String expectedPhysicalPath,
-      long expectedSizeInBytes) {
+      long expectedSizeInBytes,
+      long expectedCardinality) {
     assertNotNull(internalDeletionVector);
     assertEquals(basePath + dataFilePath, internalDeletionVector.getDataFilePath());
     assertEquals(expectedPhysicalPath, internalDeletionVector.getPhysicalPath());
-    assertEquals(cardinality, internalDeletionVector.getRecordCount());
+    assertEquals(expectedCardinality, internalDeletionVector.getRecordCount());
     assertEquals(expectedSizeInBytes, internalDeletionVector.getFileSizeBytes());
+  }
 
-    Iterator<Long> iterator = internalDeletionVector.ordinalsIterator();
-    Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
-    assertFalse(iterator.hasNext());
+  private static long[] toArray(PrimitiveIterator.OfLong iterator) {
+    LongStream.Builder builder = LongStream.builder();
+    iterator.forEachRemaining((long ordinal) -> builder.add(ordinal));
+    return builder.build().toArray();
   }
 }

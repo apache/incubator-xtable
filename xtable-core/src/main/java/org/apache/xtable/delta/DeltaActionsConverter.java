@@ -18,15 +18,14 @@
  
 package org.apache.xtable.delta;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.PrimitiveIterator;
+import java.util.function.Supplier;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
-import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 
 import org.apache.spark.sql.delta.DeltaLog;
@@ -34,11 +33,6 @@ import org.apache.spark.sql.delta.Snapshot;
 import org.apache.spark.sql.delta.actions.AddFile;
 import org.apache.spark.sql.delta.actions.DeletionVectorDescriptor;
 import org.apache.spark.sql.delta.actions.RemoveFile;
-import org.apache.spark.sql.delta.deletionvectors.RoaringBitmapArray;
-import org.apache.spark.sql.delta.storage.dv.DeletionVectorStore;
-import org.apache.spark.sql.delta.storage.dv.HadoopFileSystemDVStore;
-
-import com.google.common.annotations.VisibleForTesting;
 
 import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.schema.InternalField;
@@ -147,9 +141,8 @@ public class DeltaActionsConverter {
   }
 
   /**
-   * Extracts the representation of the deletion vector information corresponding to an AddFile
-   * action. Currently, this method extracts and returns the path to the data file for which a
-   * deletion vector data is present.
+   * Extracts the deletion vector of an AddFile action. No deletion vector data is read here; the
+   * ordinals are read by {@link DeltaDeletionVectorReader} when the consumer asks for them.
    *
    * @param snapshot the commit snapshot
    * @param addFile the add file action
@@ -165,57 +158,22 @@ public class DeltaActionsConverter {
       return null;
     }
 
-    String dataFilePath = addFile.path();
-    dataFilePath =
-        DeltaPathUtils.getFullPathToFile(deltaLog.dataPath().toUri().toString(), dataFilePath);
+    Path tablePath = deltaLog.dataPath();
+    String dataFilePath =
+        DeltaPathUtils.getFullPathToFile(tablePath.toUri().toString(), addFile.path());
+    // checks the storage type before anything else reads the descriptor
+    Supplier<PrimitiveIterator.OfLong> ordinalsSupplier =
+        DeltaDeletionVectorReader.ordinalsSupplier(
+            deletionVector, tablePath, deltaLog::newDeltaHadoopConf);
+    String physicalPath =
+        deletionVector.isInline() ? "" : deletionVector.absolutePath(tablePath).toString();
 
-    InternalDeletionVector.InternalDeletionVectorBuilder<?, ?> deleteVectorBuilder =
-        InternalDeletionVector.builder()
-            .recordCount(deletionVector.cardinality())
-            .fileSizeBytes(deletionVector.sizeInBytes())
-            .dataFilePath(dataFilePath);
-
-    if (deletionVector.isInline()) {
-      deleteVectorBuilder
-          .physicalPath("")
-          .ordinalsSupplier(() -> ordinalsIterator(deletionVector.inlineData()));
-    } else {
-      Path deletionVectorFilePath = deletionVector.absolutePath(deltaLog.dataPath());
-      deleteVectorBuilder
-          .physicalPath(deletionVectorFilePath.toString())
-          .ordinalsSupplier(() -> ordinalsIterator(deltaLog, deletionVector));
-    }
-
-    return deleteVectorBuilder.build();
-  }
-
-  private PrimitiveIterator.OfLong ordinalsIterator(byte[] bytes) {
-    RoaringBitmapArray rbm = RoaringBitmapArray.readFrom(bytes);
-    long[] ordinals = rbm.values();
-    return Arrays.stream(ordinals).iterator();
-  }
-
-  private PrimitiveIterator.OfLong ordinalsIterator(
-      DeltaLog deltaLog, DeletionVectorDescriptor deleteVector) {
-    Path deletionVectorFilePath = deleteVector.absolutePath(deltaLog.dataPath());
-    int offset = getOffset(deleteVector);
-    long[] ordinals =
-        parseOrdinalFile(
-            deltaLog.newDeltaHadoopConf(),
-            deletionVectorFilePath,
-            deleteVector.sizeInBytes(),
-            offset);
-    return Arrays.stream(ordinals).iterator();
-  }
-
-  private static int getOffset(DeletionVectorDescriptor deleteVector) {
-    return deleteVector.offset().isDefined() ? (int) deleteVector.offset().get() : 1;
-  }
-
-  @VisibleForTesting
-  long[] parseOrdinalFile(Configuration conf, Path filePath, int size, int offset) {
-    DeletionVectorStore dvStore = new HadoopFileSystemDVStore(conf);
-    RoaringBitmapArray rbm = dvStore.read(filePath, offset, size);
-    return rbm.values();
+    return InternalDeletionVector.builder()
+        .physicalPath(physicalPath)
+        .fileSizeBytes(deletionVector.sizeInBytes())
+        .recordCount(deletionVector.cardinality())
+        .dataFilePath(dataFilePath)
+        .ordinalsSupplier(ordinalsSupplier)
+        .build();
   }
 }
