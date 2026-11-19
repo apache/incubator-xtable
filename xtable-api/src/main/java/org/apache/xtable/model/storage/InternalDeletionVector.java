@@ -18,7 +18,7 @@
  
 package org.apache.xtable.model.storage;
 
-import java.util.Iterator;
+import java.util.PrimitiveIterator;
 import java.util.function.Supplier;
 
 import lombok.AccessLevel;
@@ -29,6 +29,18 @@ import lombok.ToString;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.SuperBuilder;
 
+/**
+ * A deletion vector: the positions of the rows of one data file that are deleted, without the data
+ * file being rewritten.
+ *
+ * <p>A deletion vector holds the complete set of deleted positions of its data file as of the
+ * commit or snapshot it belongs to. A newer deletion vector for the same data file replaces the
+ * older one; it is not merged with it.
+ *
+ * <p>The deleted positions are read through {@link #ordinalsIterator()} only. Sources must not read
+ * or decode the deletion vector before that method is called. Instances are in-memory only and are
+ * not serializable.
+ */
 @SuperBuilder(toBuilder = true)
 @FieldDefaults(makeFinal = true, level = lombok.AccessLevel.PRIVATE)
 @Getter
@@ -47,22 +59,26 @@ public class InternalDeletionVector extends InternalFile {
   // so that consumers only read the ordinals through ordinalsIterator().
 
   /**
-   * Supplier for an iterator that returns the ordinals of records deleted by this deletion vector
-   * in the linked data file, identified by {@link #dataFilePath}.
-   *
-   * <p>The {@link InternalDeletionVector} instance does not guarantee that a new or distinct result
-   * will be returned each time the supplier is invoked. However, the supplier is expected to return
-   * a new iterator for each call.
+   * Supplies iterators over the ordinals of the records deleted by this deletion vector in the
+   * linked data file, identified by {@link #dataFilePath}. Each call must return a new iterator.
+   * The supplier is not part of {@link #equals(Object)}, {@link #hashCode()} or {@link
+   * #toString()}.
    */
   @Getter(AccessLevel.NONE)
-  Supplier<Iterator<Long>> ordinalsSupplier;
+  @EqualsAndHashCode.Exclude
+  @ToString.Exclude
+  @NonNull
+  Supplier<PrimitiveIterator.OfLong> ordinalsSupplier;
 
   /**
-   * @return An iterator that returns the ordinals of records deleted by this deletion vector in the
-   *     linked data file. There is no guarantee that a new or distinct iterator will be returned
-   *     each time the iterator is invoked.
+   * Returns a new iterator over the ordinals (0-based row positions) of the records deleted from
+   * the linked data file, in ascending order. The source reads the deletion vector when this method
+   * is called, and the iterator decodes it as it advances, so a large deletion vector is never held
+   * as a list of positions.
+   *
+   * @return a new iterator over the deleted ordinals
    */
-  public Iterator<Long> ordinalsIterator() {
+  public PrimitiveIterator.OfLong ordinalsIterator() {
     return ordinalsSupplier.get();
   }
 }

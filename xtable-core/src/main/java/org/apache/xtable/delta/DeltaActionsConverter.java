@@ -20,8 +20,8 @@ package org.apache.xtable.delta;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
+import java.util.PrimitiveIterator;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -189,13 +189,13 @@ public class DeltaActionsConverter {
     return deleteVectorBuilder.build();
   }
 
-  private Iterator<Long> ordinalsIterator(byte[] bytes) {
+  private PrimitiveIterator.OfLong ordinalsIterator(byte[] bytes) {
     RoaringBitmapArray rbm = RoaringBitmapArray.readFrom(bytes);
     long[] ordinals = rbm.values();
     return Arrays.stream(ordinals).iterator();
   }
 
-  private Iterator<Long> ordinalsIterator(
+  private PrimitiveIterator.OfLong ordinalsIterator(
       DeltaLog deltaLog, DeletionVectorDescriptor deleteVector) {
     Path deletionVectorFilePath = deleteVector.absolutePath(deltaLog.dataPath());
     int offset = getOffset(deleteVector);
