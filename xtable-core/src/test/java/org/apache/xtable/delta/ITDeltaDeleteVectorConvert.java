@@ -200,7 +200,6 @@ public class ITDeltaDeleteVectorConvert {
         conversionSourceProvider.getConversionSourceInstance(tableConfig);
     InternalSnapshot internalSnapshot = conversionSource.getCurrentSnapshot();
 
-    //    validateDeltaPartitioning(internalSnapshot);
     List<String> activeDataFilePaths =
         new ArrayList<>(testTableStates.get(testTableStates.size() - 1).activeFiles.keySet());
     ValidationTestHelper.validateSnapshot(internalSnapshot, activeDataFilePaths);

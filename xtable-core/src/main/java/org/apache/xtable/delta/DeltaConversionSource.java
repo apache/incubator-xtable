@@ -179,15 +179,15 @@ public class DeltaConversionSource implements ConversionSource<Long> {
     // entry which is replaced by a new entry, AddFile with delete vector information. Since the
     // same data file is removed and added, we need to remove it from the added and removed file
     // maps which are used to track actual added and removed data files.
-    for (String deletionVector : deletionVectors.keySet()) {
+    for (String dataFileForDeletionVector : deletionVectors.keySet()) {
       // validate that a Remove action is also added for the data file
-      if (removedFiles.containsKey(deletionVector)) {
-        addedFiles.remove(deletionVector);
-        removedFiles.remove(deletionVector);
+      if (removedFiles.containsKey(dataFileForDeletionVector)) {
+        addedFiles.remove(dataFileForDeletionVector);
+        removedFiles.remove(dataFileForDeletionVector);
       } else {
         log.warn(
             "No Remove action found for the data file for which deletion vector is added {}. This is unexpected.",
-            deletionVector);
+            dataFileForDeletionVector);
       }
     }
 
