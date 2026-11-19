@@ -177,13 +177,11 @@ public class DeltaActionsConverter {
 
     if (deletionVector.isInline()) {
       deleteVectorBuilder
-          .binaryRepresentation(deletionVector.inlineData())
           .physicalPath("")
           .ordinalsSupplier(() -> ordinalsIterator(deletionVector.inlineData()));
     } else {
       Path deletionVectorFilePath = deletionVector.absolutePath(deltaLog.dataPath());
       deleteVectorBuilder
-          .offset(getOffset(deletionVector))
           .physicalPath(deletionVectorFilePath.toString())
           .ordinalsSupplier(() -> ordinalsIterator(deltaLog, deletionVector));
     }

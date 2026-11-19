@@ -18,7 +18,6 @@
  
 package org.apache.xtable.delta;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -102,10 +101,8 @@ class TestDeltaActionsConverter {
     assertNotNull(internaldeletionVector);
     assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
     assertEquals(deleteFilePath, internaldeletionVector.getPhysicalPath());
-    assertEquals(offset, internaldeletionVector.getOffset());
     assertEquals(cardinality, internaldeletionVector.getRecordCount());
     assertEquals(size, internaldeletionVector.getFileSizeBytes());
-    assertNull(internaldeletionVector.getBinaryRepresentation());
 
     Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
@@ -144,10 +141,8 @@ class TestDeltaActionsConverter {
     assertNotNull(internaldeletionVector);
     assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
     assertEquals(deleteFilePath, internaldeletionVector.getPhysicalPath());
-    assertEquals(offset, internaldeletionVector.getOffset());
     assertEquals(cardinality, internaldeletionVector.getRecordCount());
     assertEquals(size, internaldeletionVector.getFileSizeBytes());
-    assertNull(internaldeletionVector.getBinaryRepresentation());
 
     Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
@@ -180,11 +175,9 @@ class TestDeltaActionsConverter {
         actionsConverter.extractDeletionVector(snapshot, addFileAction);
     assertNotNull(internaldeletionVector);
     assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
-    assertArrayEquals(bytes, internaldeletionVector.getBinaryRepresentation());
     assertEquals(cardinality, internaldeletionVector.getRecordCount());
     assertEquals(bytes.length, internaldeletionVector.getFileSizeBytes());
     assertEquals("", internaldeletionVector.getPhysicalPath());
-    assertEquals(0, internaldeletionVector.getOffset());
 
     Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));

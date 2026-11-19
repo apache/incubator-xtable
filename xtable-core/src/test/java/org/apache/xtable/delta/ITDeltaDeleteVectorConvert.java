@@ -306,7 +306,6 @@ public class ITDeltaDeleteVectorConvert {
           fileWithDeleteVector.getValue().deletionVector();
       assertEquals(deletionVectorDescriptor.cardinality(), deleteInfo.getRecordCount());
       assertEquals(deletionVectorDescriptor.sizeInBytes(), deleteInfo.getFileSizeBytes());
-      assertEquals(deletionVectorDescriptor.offset().get(), deleteInfo.getOffset());
 
       String deletionFilePath =
           deletionVectorDescriptor

@@ -42,14 +42,9 @@ public class InternalDeletionVector extends InternalFile {
   // super.getPhysicalPath() is the absolute path (with scheme) of the deletion vector file
   // super.getRecordCount() is the count of records in the deletion vector file
 
-  // offset of deletion vector start in a deletion vector file
-  int offset;
-
-  /**
-   * binary representation of the deletion vector. The consumer can use the {@link
-   * #ordinalsIterator()} to extract the ordinals represented in the binary format.
-   */
-  byte[] binaryRepresentation;
+  // Where the deletion vector sits in its storage file, and whether it is stored inline, are
+  // details of the source format. They are captured by the ordinals supplier and are not exposed,
+  // so that consumers only read the ordinals through ordinalsIterator().
 
   /**
    * Supplier for an iterator that returns the ordinals of records deleted by this deletion vector
