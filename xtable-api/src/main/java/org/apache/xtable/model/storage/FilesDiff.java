@@ -85,13 +85,19 @@ public class FilesDiff<L, P> {
   }
 
   /**
-   * This method wraps the {@link #findNewAndRemovedFiles(Map, Map)} method, to compare the latest
-   * file groups with the previous files and identifies the files that are new, i.e. are present in
-   * latest files buy not present in the previously known files, and the files that are removed,
-   * i.e. present in the previously known files but not present in the latest files.
+   * This method wraps the {@link #findNewAndRemovedFiles(Map, Map)} method, to compare the data
+   * files of the latest file groups with the previous files and identifies the files that are new,
+   * i.e. are present in latest files buy not present in the previously known files, and the files
+   * that are removed, i.e. present in the previously known files but not present in the latest
+   * files.
+   *
+   * <p>Only the {@link InternalDataFile}s of the groups are compared, keyed by physical path. Other
+   * files in the groups, such as {@link InternalDeletionVector}s, are not unique by physical path:
+   * Delta Lake, for example, stores the deletion vectors of several data files in one file. Targets
+   * that support them reconcile them separately, by the path of their data file.
    *
    * @param latestFileGroups a list of file groups representing the latest snapshot of a table
-   * @param previousFiles a map of file path and file object representing files in a previously
+   * @param previousFiles a map of file path and file object representing data files in a previously
    *     synced snapshot of a table
    * @param <P> the type of the previous files
    * @return the set of files that are added
@@ -102,7 +108,7 @@ public class FilesDiff<L, P> {
   }
 
   /**
-   * Same as {@link #findNewAndRemovedFiles(List, Map)}, but compares files by their normalized
+   * Same as {@link #findNewAndRemovedFiles(List, Map)}, but compares data files by their normalized
    * paths, so that two paths that name the same file (for example s3:// and s3a://) match.
    *
    * @param latestFileGroups a list of file groups representing the latest snapshot of a table
@@ -119,7 +125,7 @@ public class FilesDiff<L, P> {
       Function<String, String> pathNormalizer) {
     Map<String, InternalFile> latestFiles =
         latestFileGroups.stream()
-            .flatMap(group -> group.getFiles().stream())
+            .flatMap(group -> group.getDataFiles().stream())
             .collect(
                 Collectors.toMap(
                     file -> pathNormalizer.apply(file.getPhysicalPath()), Function.identity()));
