@@ -28,6 +28,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.PrimitiveIterator;
 import java.util.UUID;
 import java.util.stream.LongStream;
@@ -38,7 +40,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import org.apache.spark.sql.delta.DeltaLog;
-import org.apache.spark.sql.delta.Snapshot;
 import org.apache.spark.sql.delta.actions.AddFile;
 import org.apache.spark.sql.delta.actions.DeletionVectorDescriptor;
 import org.apache.spark.sql.delta.deletionvectors.RoaringBitmapArray;
@@ -47,6 +48,9 @@ import org.apache.spark.sql.delta.deletionvectors.RoaringBitmapArrayFormat;
 import scala.Option;
 
 import org.apache.xtable.exception.NotSupportedException;
+import org.apache.xtable.model.schema.InternalPartitionField;
+import org.apache.xtable.model.stat.PartitionValue;
+import org.apache.xtable.model.stat.Range;
 import org.apache.xtable.model.storage.InternalDeletionVector;
 
 class TestDeltaActionsConverter {
@@ -60,14 +64,24 @@ class TestDeltaActionsConverter {
   private final int cardinality = 42;
   private final int offset = 634;
   private final long[] ordinals = {45, 78, 98};
+  private final List<InternalPartitionField> partitionFields =
+      Collections.singletonList(Mockito.mock(InternalPartitionField.class));
+  private final List<PartitionValue> partitionValues =
+      Collections.singletonList(
+          PartitionValue.builder()
+              .partitionField(partitionFields.get(0))
+              .range(Range.scalar("2026"))
+              .build());
+  private final scala.collection.immutable.Map<String, String> deltaPartitionValues =
+      new scala.collection.immutable.Map.Map1<>("year", "2026");
 
   @Test
   void extractMissingDeletionVector() {
     DeltaActionsConverter actionsConverter = DeltaActionsConverter.getInstance();
-    Snapshot snapshot = Mockito.mock(Snapshot.class);
-
     AddFile addFileAction = addFile(basePath + "file_path", null);
-    assertNull(actionsConverter.extractDeletionVector(snapshot, addFileAction));
+    assertNull(
+        actionsConverter.extractDeletionVector(
+            addFileAction, mockDeltaLog(), partitionFields, mockPartitionExtractor()));
   }
 
   @Test
@@ -93,7 +107,6 @@ class TestDeltaActionsConverter {
 
   @Test
   void extractInlineDeletionVector() {
-    DeltaActionsConverter actionsConverter = DeltaActionsConverter.getInstance();
     RoaringBitmapArray rbm = new RoaringBitmapArray();
     Arrays.stream(ordinals).forEach(rbm::add);
     byte[] bytes = rbm.serializeAsByteArray(RoaringBitmapArrayFormat.Portable());
@@ -101,9 +114,13 @@ class TestDeltaActionsConverter {
         DeletionVectorDescriptor.inlineInLog(bytes, ordinals.length);
 
     InternalDeletionVector internalDeletionVector =
-        actionsConverter.extractDeletionVector(
-            mockSnapshot(), addFile(dataFilePath, deletionVector));
-    assertDeletionVector(internalDeletionVector, "", bytes.length, ordinals.length);
+        extract(addFile(dataFilePath, deletionVector), mockDeltaLog());
+    assertDeletionVector(
+        internalDeletionVector,
+        deletionVector,
+        basePath + dataFilePath + "#inline-dv",
+        bytes.length,
+        ordinals.length);
     assertArrayEquals(ordinals, toArray(internalDeletionVector.ordinalsIterator()));
   }
 
@@ -114,38 +131,48 @@ class TestDeltaActionsConverter {
             "x", "unknown", Option.empty(), size, cardinality, Option.empty());
     assertThrows(
         NotSupportedException.class,
-        () ->
-            DeltaActionsConverter.getInstance()
-                .extractDeletionVector(mockSnapshot(), addFile(dataFilePath, deletionVector)));
+        () -> extract(addFile(dataFilePath, deletionVector), mockDeltaLog()));
   }
 
   private void assertOnDiskDeletionVectorExtracted(
       DeletionVectorDescriptor deletionVector, String expectedDeleteFilePath) {
-    Snapshot snapshot = mockSnapshot();
+    DeltaLog deltaLog = mockDeltaLog();
     InternalDeletionVector internalDeletionVector =
-        DeltaActionsConverter.getInstance()
-            .extractDeletionVector(snapshot, addFile(dataFilePath, deletionVector));
-    assertDeletionVector(internalDeletionVector, expectedDeleteFilePath, size, cardinality);
+        extract(addFile(dataFilePath, deletionVector), deltaLog);
+    assertDeletionVector(
+        internalDeletionVector, deletionVector, expectedDeleteFilePath, size, cardinality);
     // the deletion vector file is not opened, and no configuration is created to open it, until
     // the ordinals are requested
-    verify(snapshot.deltaLog(), never()).newDeltaHadoopConf();
+    verify(deltaLog, never()).newDeltaHadoopConf();
+  }
+
+  private InternalDeletionVector extract(AddFile addFile, DeltaLog deltaLog) {
+    return DeltaActionsConverter.getInstance()
+        .extractDeletionVector(addFile, deltaLog, partitionFields, mockPartitionExtractor());
   }
 
   private AddFile addFile(String path, DeletionVectorDescriptor deletionVector) {
-    return new AddFile(path, null, size, time, dataChange, stats, null, deletionVector);
+    return new AddFile(
+        path, deltaPartitionValues, size, time, dataChange, stats, null, deletionVector);
   }
 
-  private Snapshot mockSnapshot() {
-    Snapshot snapshot = Mockito.mock(Snapshot.class);
+  private DeltaLog mockDeltaLog() {
     DeltaLog deltaLog = Mockito.mock(DeltaLog.class);
-    when(snapshot.deltaLog()).thenReturn(deltaLog);
     when(deltaLog.dataPath()).thenReturn(new Path(basePath));
     when(deltaLog.newDeltaHadoopConf()).thenReturn(new Configuration());
-    return snapshot;
+    return deltaLog;
+  }
+
+  private DeltaPartitionExtractor mockPartitionExtractor() {
+    DeltaPartitionExtractor partitionExtractor = Mockito.mock(DeltaPartitionExtractor.class);
+    when(partitionExtractor.partitionValueExtraction(deltaPartitionValues, partitionFields))
+        .thenReturn(partitionValues);
+    return partitionExtractor;
   }
 
   private void assertDeletionVector(
       InternalDeletionVector internalDeletionVector,
+      DeletionVectorDescriptor deletionVector,
       String expectedPhysicalPath,
       long expectedSizeInBytes,
       long expectedCardinality) {
@@ -154,6 +181,8 @@ class TestDeltaActionsConverter {
     assertEquals(expectedPhysicalPath, internalDeletionVector.getPhysicalPath());
     assertEquals(expectedCardinality, internalDeletionVector.getRecordCount());
     assertEquals(expectedSizeInBytes, internalDeletionVector.getFileSizeBytes());
+    assertEquals(partitionValues, internalDeletionVector.getPartitionValues());
+    assertEquals(deletionVector.uniqueId(), internalDeletionVector.getSourceIdentifier());
   }
 
   private static long[] toArray(PrimitiveIterator.OfLong iterator) {

@@ -158,7 +158,11 @@ public class DeltaConversionSource implements ConversionSource<Long> {
                 DeltaStatsExtractor.getInstance());
         addedFiles.put(dataFile.getPhysicalPath(), dataFile);
         InternalDeletionVector deletionVector =
-            actionsConverter.extractDeletionVector(deltaLog, (AddFile) action);
+            actionsConverter.extractDeletionVector(
+                (AddFile) action,
+                deltaLog,
+                tableAtVersion.getPartitioningFields(),
+                DeltaPartitionExtractor.getInstance());
         if (deletionVector != null) {
           deletionVectors.put(deletionVector.getDataFilePath(), deletionVector);
         }

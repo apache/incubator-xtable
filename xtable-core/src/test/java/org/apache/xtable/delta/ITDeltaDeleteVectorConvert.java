@@ -312,6 +312,7 @@ public class ITDeltaDeleteVectorConvert {
         "physical path of the deletion vector of " + dataFilePath);
     assertEquals(descriptor.sizeInBytes(), actual.getFileSizeBytes());
     assertEquals(descriptor.cardinality(), actual.getRecordCount());
+    assertEquals(descriptor.uniqueId(), actual.getSourceIdentifier());
 
     long[] ordinals = toArray(actual.ordinalsIterator());
     assertEquals(descriptor.cardinality(), ordinals.length);

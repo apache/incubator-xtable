@@ -20,15 +20,29 @@ package org.apache.xtable.model.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.PrimitiveIterator;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
+
+import org.apache.xtable.model.schema.InternalField;
+import org.apache.xtable.model.schema.InternalPartitionField;
+import org.apache.xtable.model.schema.InternalSchema;
+import org.apache.xtable.model.schema.InternalType;
+import org.apache.xtable.model.schema.PartitionTransformType;
+import org.apache.xtable.model.stat.PartitionValue;
+import org.apache.xtable.model.stat.Range;
 
 public class TestInternalDeletionVector {
   private static final String DATA_FILE = "file:/table/part-00000.parquet";
@@ -109,11 +123,67 @@ public class TestInternalDeletionVector {
   }
 
   @Test
+  void equalityCoversEveryOtherField() {
+    InternalDeletionVector base = deletionVector(() -> LongStream.of(1).iterator());
+    PartitionValue partitionValue =
+        PartitionValue.builder()
+            .partitionField(
+                InternalPartitionField.builder()
+                    .sourceField(
+                        InternalField.builder()
+                            .name("year")
+                            .schema(
+                                InternalSchema.builder()
+                                    .name("int")
+                                    .dataType(InternalType.INT)
+                                    .build())
+                            .build())
+                    .transformType(PartitionTransformType.VALUE)
+                    .build())
+            .range(Range.scalar(2026))
+            .build();
+    List<InternalDeletionVector> variants =
+        Arrays.asList(
+            base.toBuilder().physicalPath("file:/table/deletion_vector_2.bin").build(),
+            base.toBuilder().fileSizeBytes(35).build(),
+            base.toBuilder().recordCount(4).build(),
+            base.toBuilder().dataFilePath("file:/table/part-00001.parquet").build(),
+            base.toBuilder().sourceIdentifier("u" + DV_FILE + "@40").build(),
+            base.toBuilder().partitionValues(Collections.singletonList(partitionValue)).build());
+    Set<InternalDeletionVector> distinct = new HashSet<>(variants);
+    distinct.add(base);
+    assertEquals(variants.size() + 1, distinct.size());
+    for (InternalDeletionVector variant : variants) {
+      assertNotEquals(base, variant);
+    }
+  }
+
+  @Test
   void ordinalsSupplierIsRequired() {
     assertThrows(
         NullPointerException.class,
         () ->
-            InternalDeletionVector.builder().physicalPath(DV_FILE).dataFilePath(DATA_FILE).build());
+            InternalDeletionVector.builder()
+                .physicalPath(DV_FILE)
+                .dataFilePath(DATA_FILE)
+                .sourceIdentifier("u" + DV_FILE + "@1")
+                .build());
+  }
+
+  @Test
+  void deletionVectorsSharingOnePhysicalFileAreDistinct() {
+    // Delta Lake stores the deletion vectors of several data files in one file
+    Set<InternalFile> files = new HashSet<>();
+    for (int i = 0; i < 3; i++) {
+      files.add(
+          deletionVector(() -> LongStream.of(1).iterator()).toBuilder()
+              .dataFilePath("file:/table/part-0000" + i + ".parquet")
+              .sourceIdentifier("u" + DV_FILE + "@" + (1 + 40 * i))
+              .build());
+    }
+    // a data file whose path equals the physical path of a deletion vector is a different file
+    files.add(InternalDataFile.builder().physicalPath(DV_FILE).fileSizeBytes(34).build());
+    assertEquals(4, files.size());
   }
 
   private static InternalDeletionVector deletionVector(
@@ -123,6 +193,7 @@ public class TestInternalDeletionVector {
         .fileSizeBytes(34)
         .recordCount(3)
         .dataFilePath(DATA_FILE)
+        .sourceIdentifier("u" + DV_FILE + "@1")
         .ordinalsSupplier(ordinalsSupplier)
         .build();
   }

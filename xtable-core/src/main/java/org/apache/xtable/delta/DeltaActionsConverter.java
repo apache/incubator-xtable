@@ -48,6 +48,10 @@ public class DeltaActionsConverter {
 
   private static final DeltaActionsConverter INSTANCE = new DeltaActionsConverter();
 
+  // An inline deletion vector has no file of its own. Its physical path is the path of its data
+  // file with this suffix, which keeps it distinct from the data file and is not a readable file.
+  static final String INLINE_DELETION_VECTOR_PATH_SUFFIX = "#inline-dv";
+
   public static DeltaActionsConverter getInstance() {
     return INSTANCE;
   }
@@ -141,38 +145,60 @@ public class DeltaActionsConverter {
   }
 
   /**
-   * Extracts the deletion vector of an AddFile action. No deletion vector data is read here; the
+   * Converts the deletion vector of an AddFile action. No deletion vector data is read here; the
    * ordinals are read by {@link DeltaDeletionVectorReader} when the consumer asks for them.
    *
-   * @param snapshot the commit snapshot
    * @param addFile the add file action
-   * @return the deletion vector representation, or null if no deletion vector is present
+   * @param deltaLog the log of the table, used to resolve the deletion vector path and to read it
+   * @param partitionFields the partition fields of the table
+   * @param partitionExtractor converts the partition values of the action
+   * @return the deletion vector, or null if the action has no deletion vector
    */
-  public InternalDeletionVector extractDeletionVector(Snapshot snapshot, AddFile addFile) {
-    return extractDeletionVector(snapshot.deltaLog(), addFile);
+  public InternalDeletionVector extractDeletionVector(
+      AddFile addFile,
+      DeltaLog deltaLog,
+      List<InternalPartitionField> partitionFields,
+      DeltaPartitionExtractor partitionExtractor) {
+    return convertDeletionVector(
+        addFile.deletionVector(),
+        addFile.path(),
+        addFile.partitionValues(),
+        deltaLog,
+        partitionFields,
+        partitionExtractor);
   }
 
-  public InternalDeletionVector extractDeletionVector(DeltaLog deltaLog, AddFile addFile) {
-    DeletionVectorDescriptor deletionVector = addFile.deletionVector();
+  private InternalDeletionVector convertDeletionVector(
+      DeletionVectorDescriptor deletionVector,
+      String dataFilePathInLog,
+      scala.collection.Map<String, String> partitionValues,
+      DeltaLog deltaLog,
+      List<InternalPartitionField> partitionFields,
+      DeltaPartitionExtractor partitionExtractor) {
     if (deletionVector == null) {
       return null;
     }
 
     Path tablePath = deltaLog.dataPath();
     String dataFilePath =
-        DeltaPathUtils.getFullPathToFile(tablePath.toUri().toString(), addFile.path());
+        DeltaPathUtils.getFullPathToFile(tablePath.toUri().toString(), dataFilePathInLog);
     // checks the storage type before anything else reads the descriptor
     Supplier<PrimitiveIterator.OfLong> ordinalsSupplier =
         DeltaDeletionVectorReader.ordinalsSupplier(
             deletionVector, tablePath, deltaLog::newDeltaHadoopConf);
     String physicalPath =
-        deletionVector.isInline() ? "" : deletionVector.absolutePath(tablePath).toString();
+        deletionVector.isInline()
+            ? dataFilePath + INLINE_DELETION_VECTOR_PATH_SUFFIX
+            : deletionVector.absolutePath(tablePath).toString();
 
     return InternalDeletionVector.builder()
         .physicalPath(physicalPath)
         .fileSizeBytes(deletionVector.sizeInBytes())
         .recordCount(deletionVector.cardinality())
         .dataFilePath(dataFilePath)
+        .partitionValues(
+            partitionExtractor.partitionValueExtraction(partitionValues, partitionFields))
+        .sourceIdentifier(deletionVector.uniqueId())
         .ordinalsSupplier(ordinalsSupplier)
         .build();
   }

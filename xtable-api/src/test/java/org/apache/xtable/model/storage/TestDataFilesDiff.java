@@ -21,6 +21,8 @@ package org.apache.xtable.model.storage;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -48,5 +50,36 @@ public class TestDataFilesDiff {
             .filesRemoved(Arrays.asList(targetFile1, targetFile2))
             .build();
     assertEquals(expected, actual);
+  }
+
+  @Test
+  void deletionVectorsAreSeparatedFromDataFiles() {
+    InternalDataFile added =
+        InternalDataFile.builder().physicalPath("file:/t/added.parquet").build();
+    InternalDataFile removed =
+        InternalDataFile.builder().physicalPath("file:/t/removed.parquet").build();
+    InternalDeletionVector newDeletionVector = deletionVector("file:/t/kept.parquet", "u1@1");
+    InternalDeletionVector retiredDeletionVector = deletionVector("file:/t/kept.parquet", "u0@1");
+    InternalFilesDiff diff =
+        InternalFilesDiff.builder()
+            .filesAdded(Arrays.asList(added, newDeletionVector))
+            .filesRemoved(Arrays.asList(removed, retiredDeletionVector))
+            .build();
+
+    assertEquals(Collections.singleton(added), diff.dataFilesAdded());
+    assertEquals(Collections.singleton(removed), diff.dataFilesRemoved());
+    assertEquals(Collections.singleton(newDeletionVector), diff.deletionVectorsAdded());
+    assertEquals(Collections.singleton(retiredDeletionVector), diff.deletionVectorsRemoved());
+  }
+
+  private static InternalDeletionVector deletionVector(String dataFilePath, String id) {
+    return InternalDeletionVector.builder()
+        .physicalPath("file:/t/deletion_vector_" + id.charAt(1) + ".bin")
+        .fileSizeBytes(34)
+        .recordCount(1)
+        .dataFilePath(dataFilePath)
+        .sourceIdentifier(id)
+        .ordinalsSupplier(() -> LongStream.of(0).iterator())
+        .build();
   }
 }
