@@ -168,6 +168,30 @@ public class DeltaActionsConverter {
         partitionExtractor);
   }
 
+  /**
+   * Converts the deletion vector of a RemoveFile action: the deletion vector that the data file had
+   * until this commit. No deletion vector data is read here.
+   *
+   * @param removeFile the remove file action
+   * @param deltaLog the log of the table, used to resolve the deletion vector path and to read it
+   * @param partitionFields the partition fields of the table
+   * @param partitionExtractor converts the partition values of the action
+   * @return the deletion vector, or null if the action has no deletion vector
+   */
+  public InternalDeletionVector extractDeletionVector(
+      RemoveFile removeFile,
+      DeltaLog deltaLog,
+      List<InternalPartitionField> partitionFields,
+      DeltaPartitionExtractor partitionExtractor) {
+    return convertDeletionVector(
+        removeFile.deletionVector(),
+        removeFile.path(),
+        removeFile.partitionValues(),
+        deltaLog,
+        partitionFields,
+        partitionExtractor);
+  }
+
   private InternalDeletionVector convertDeletionVector(
       DeletionVectorDescriptor deletionVector,
       String dataFilePathInLog,

@@ -42,6 +42,7 @@ import org.mockito.Mockito;
 import org.apache.spark.sql.delta.DeltaLog;
 import org.apache.spark.sql.delta.actions.AddFile;
 import org.apache.spark.sql.delta.actions.DeletionVectorDescriptor;
+import org.apache.spark.sql.delta.actions.RemoveFile;
 import org.apache.spark.sql.delta.deletionvectors.RoaringBitmapArray;
 import org.apache.spark.sql.delta.deletionvectors.RoaringBitmapArrayFormat;
 
@@ -125,6 +126,27 @@ class TestDeltaActionsConverter {
   }
 
   @Test
+  void extractDeletionVectorOfRemoveFile() {
+    UUID deleteFileId = UUID.randomUUID();
+    String deleteFilePath = basePath + "deletion_vector_" + deleteFileId + ".bin";
+    DeletionVectorDescriptor deletionVector =
+        DeletionVectorDescriptor.onDiskWithRelativePath(
+            deleteFileId, "", size, cardinality, Option.apply(offset), Option.empty());
+    DeltaLog deltaLog = mockDeltaLog();
+    DeltaActionsConverter actionsConverter = DeltaActionsConverter.getInstance();
+
+    InternalDeletionVector internalDeletionVector =
+        actionsConverter.extractDeletionVector(
+            removeFile(deletionVector), deltaLog, partitionFields, mockPartitionExtractor());
+    assertDeletionVector(internalDeletionVector, deletionVector, deleteFilePath, size, cardinality);
+    verify(deltaLog, never()).newDeltaHadoopConf();
+
+    assertNull(
+        actionsConverter.extractDeletionVector(
+            removeFile(null), deltaLog, partitionFields, mockPartitionExtractor()));
+  }
+
+  @Test
   void unsupportedStorageTypeFailsOnExtraction() {
     DeletionVectorDescriptor deletionVector =
         new DeletionVectorDescriptor(
@@ -154,6 +176,18 @@ class TestDeltaActionsConverter {
   private AddFile addFile(String path, DeletionVectorDescriptor deletionVector) {
     return new AddFile(
         path, deltaPartitionValues, size, time, dataChange, stats, null, deletionVector);
+  }
+
+  private RemoveFile removeFile(DeletionVectorDescriptor deletionVector) {
+    return new RemoveFile(
+        dataFilePath,
+        Option.apply(time),
+        dataChange,
+        Option.apply(true),
+        deltaPartitionValues,
+        Option.apply(size),
+        null,
+        deletionVector);
   }
 
   private DeltaLog mockDeltaLog() {

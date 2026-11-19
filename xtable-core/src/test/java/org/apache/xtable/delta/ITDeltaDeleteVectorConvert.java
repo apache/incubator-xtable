@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,6 +65,7 @@ import org.apache.xtable.model.InternalSnapshot;
 import org.apache.xtable.model.TableChange;
 import org.apache.xtable.model.storage.InternalDeletionVector;
 import org.apache.xtable.model.storage.InternalFile;
+import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.model.storage.TableFormat;
 
 public class ITDeltaDeleteVectorConvert {
@@ -114,10 +116,12 @@ public class ITDeltaDeleteVectorConvert {
 
   /** The active files of the table after a commit, and the ids deleted from the table so far. */
   private static class TableState {
+    final long version;
     final Map<String, AddFile> activeFiles;
     final Set<Integer> deletedIds;
 
-    TableState(Map<String, AddFile> activeFiles, Set<Integer> deletedIds) {
+    TableState(long version, Map<String, AddFile> activeFiles, Set<Integer> deletedIds) {
+      this.version = version;
       this.activeFiles = activeFiles;
       this.deletedIds = new HashSet<>(deletedIds);
     }
@@ -160,6 +164,7 @@ public class ITDeltaDeleteVectorConvert {
     assertEquals(150L, testSparkDeltaTable.getNumRows());
 
     // delete a few rows with gaps in ids
+    long versionBeforeFirstDelete = testSparkDeltaTable.getVersion();
     List<Row> rowsToDelete =
         rows1.subList(0, 10).stream()
             .filter(row -> (row.get(0).hashCode() % 2) == 0)
@@ -187,6 +192,25 @@ public class ITDeltaDeleteVectorConvert {
     testTableStates.add(captureTableState(deletedIds));
     validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 2, 22);
     assertEquals(228L, testSparkDeltaTable.getNumRows());
+
+    // OPTIMIZE rewrites the files without the deleted rows, so their deletion vectors go away
+    long versionBeforeOptimize = testSparkDeltaTable.getVersion();
+    testSparkDeltaTable.runCompaction();
+    testTableStates.add(captureTableState(deletedIds));
+    validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 0, 0);
+    assertEquals(228L, testSparkDeltaTable.getNumRows());
+
+    // RESTORE adds back the files from before OPTIMIZE with their deletion vectors, without a
+    // Remove action for those paths
+    restoreToVersion(versionBeforeOptimize, testTableStates, deletedIds);
+    validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 2, 22);
+    assertEquals(228L, testSparkDeltaTable.getNumRows());
+
+    // RESTORE to a version before the first DELETE removes the deletion vectors from files that are
+    // not rewritten: a Remove with a deletion vector and an Add without one, for the same path
+    restoreToVersion(versionBeforeFirstDelete, testTableStates, deletedIds);
+    validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 0, 0);
+    assertEquals(150L, testSparkDeltaTable.getNumRows());
 
     SourceTable tableConfig =
         SourceTable.builder()
@@ -223,6 +247,39 @@ public class ITDeltaDeleteVectorConvert {
     ValidationTestHelper.validateTableChanges(allActiveDataFilePaths, allTableChanges);
 
     validateDeletionVectorsInTableChanges(testTableStates, allTableChanges);
+
+    // deletion vectors added and removed by each commit after the first insert
+    List<List<Integer>> expectedDeletionVectorCounts =
+        Arrays.asList(
+            Arrays.asList(0, 0), // insert
+            Arrays.asList(0, 0), // upsert (copy-on-write in Delta 2.4)
+            Arrays.asList(0, 0), // insert
+            Arrays.asList(2, 0), // DELETE from two files
+            Arrays.asList(0, 0), // insert
+            Arrays.asList(1, 1), // DELETE again from one of them: its deletion vector is replaced
+            Arrays.asList(0, 0), // insert
+            Arrays.asList(0, 2), // OPTIMIZE
+            Arrays.asList(2, 0), // RESTORE to before OPTIMIZE
+            Arrays.asList(0, 2)); // RESTORE to before the first DELETE
+    assertEquals(
+        expectedDeletionVectorCounts,
+        allTableChanges.stream()
+            .map(
+                change ->
+                    Arrays.asList(
+                        change.getFilesDiff().deletionVectorsAdded().size(),
+                        change.getFilesDiff().deletionVectorsRemoved().size()))
+            .collect(Collectors.toList()));
+  }
+
+  private void restoreToVersion(
+      long version, List<TableState> testTableStates, Set<Integer> deletedIds) {
+    testSparkDeltaTable.getDeltaTable().restoreToVersion(version);
+    TableState restoredState =
+        testTableStates.stream().filter(state -> state.version == version).findFirst().get();
+    deletedIds.clear();
+    deletedIds.addAll(restoredState.deletedIds);
+    testTableStates.add(captureTableState(deletedIds));
   }
 
   private void deleteRows(List<Row> rowsToDelete, Set<Integer> deletedIds) {
@@ -237,7 +294,7 @@ public class ITDeltaDeleteVectorConvert {
                 Collectors.toMap(
                     file -> getAddFileAbsolutePath(file, testSparkDeltaTable.getBasePath()),
                     Function.identity()));
-    return new TableState(activeFiles, deletedIds);
+    return new TableState(testSparkDeltaTable.getVersion(), activeFiles, deletedIds);
   }
 
   private void validateDeletionVectorsInTableChanges(
@@ -248,12 +305,20 @@ public class ITDeltaDeleteVectorConvert {
         "Number of table changes should be equal to number of commits - 1");
 
     for (int i = 0; i < allTableChanges.size(); i++) {
+      TableState stateBeforeCommit = testTableStates.get(i);
       TableState stateAfterCommit = testTableStates.get(i + 1);
+      InternalFilesDiff filesDiff = allTableChanges.get(i).getFilesDiff();
       // every deletion vector that is new in this commit is in the files added
       assertDeletionVectors(
           stateAfterCommit,
-          changedDeletionVectors(stateAfterCommit, testTableStates.get(i)),
-          deletionVectorsByDataFile(allTableChanges.get(i).getFilesDiff().getFilesAdded()));
+          changedDeletionVectors(stateAfterCommit, stateBeforeCommit),
+          deletionVectorsByDataFile(filesDiff.getFilesAdded()));
+      // every deletion vector that this commit retires, because its data file was removed or it
+      // was replaced, is in the files removed
+      assertDeletionVectors(
+          stateBeforeCommit,
+          changedDeletionVectors(stateBeforeCommit, stateAfterCommit),
+          deletionVectorsByDataFile(filesDiff.getFilesRemoved()));
     }
   }
 
