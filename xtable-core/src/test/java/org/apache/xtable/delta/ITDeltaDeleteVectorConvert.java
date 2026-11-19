@@ -290,7 +290,7 @@ public class ITDeltaDeleteVectorConvert {
         changeDetectedForCommit.getFilesDiff().getFilesAdded().stream()
             .filter(file -> file instanceof InternalDeletionVector)
             .map(file -> (InternalDeletionVector) file)
-            .collect(Collectors.toMap(InternalDeletionVector::dataFilePath, file -> file));
+            .collect(Collectors.toMap(InternalDeletionVector::getDataFilePath, file -> file));
 
     Map<String, AddFile> filesWithDeleteVectors =
         activeFilesAfterCommit.entrySet().stream()
@@ -306,7 +306,7 @@ public class ITDeltaDeleteVectorConvert {
           fileWithDeleteVector.getValue().deletionVector();
       assertEquals(deletionVectorDescriptor.cardinality(), deleteInfo.getRecordCount());
       assertEquals(deletionVectorDescriptor.sizeInBytes(), deleteInfo.getFileSizeBytes());
-      assertEquals(deletionVectorDescriptor.offset().get(), deleteInfo.offset());
+      assertEquals(deletionVectorDescriptor.offset().get(), deleteInfo.getOffset());
 
       String deletionFilePath =
           deletionVectorDescriptor

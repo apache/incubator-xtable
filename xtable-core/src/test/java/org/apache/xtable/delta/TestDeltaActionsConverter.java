@@ -100,12 +100,12 @@ class TestDeltaActionsConverter {
     InternalDeletionVector internaldeletionVector =
         actionsConverter.extractDeletionVector(snapshot, addFileAction);
     assertNotNull(internaldeletionVector);
-    assertEquals(basePath + dataFilePath, internaldeletionVector.dataFilePath());
+    assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
     assertEquals(deleteFilePath, internaldeletionVector.getPhysicalPath());
-    assertEquals(offset, internaldeletionVector.offset());
+    assertEquals(offset, internaldeletionVector.getOffset());
     assertEquals(cardinality, internaldeletionVector.getRecordCount());
     assertEquals(size, internaldeletionVector.getFileSizeBytes());
-    assertNull(internaldeletionVector.binaryRepresentation());
+    assertNull(internaldeletionVector.getBinaryRepresentation());
 
     Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
@@ -142,12 +142,12 @@ class TestDeltaActionsConverter {
     InternalDeletionVector internaldeletionVector =
         actionsConverter.extractDeletionVector(snapshot, addFileAction);
     assertNotNull(internaldeletionVector);
-    assertEquals(basePath + dataFilePath, internaldeletionVector.dataFilePath());
+    assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
     assertEquals(deleteFilePath, internaldeletionVector.getPhysicalPath());
-    assertEquals(offset, internaldeletionVector.offset());
+    assertEquals(offset, internaldeletionVector.getOffset());
     assertEquals(cardinality, internaldeletionVector.getRecordCount());
     assertEquals(size, internaldeletionVector.getFileSizeBytes());
-    assertNull(internaldeletionVector.binaryRepresentation());
+    assertNull(internaldeletionVector.getBinaryRepresentation());
 
     Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
@@ -179,12 +179,12 @@ class TestDeltaActionsConverter {
     InternalDeletionVector internaldeletionVector =
         actionsConverter.extractDeletionVector(snapshot, addFileAction);
     assertNotNull(internaldeletionVector);
-    assertEquals(basePath + dataFilePath, internaldeletionVector.dataFilePath());
-    assertArrayEquals(bytes, internaldeletionVector.binaryRepresentation());
+    assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
+    assertArrayEquals(bytes, internaldeletionVector.getBinaryRepresentation());
     assertEquals(cardinality, internaldeletionVector.getRecordCount());
     assertEquals(bytes.length, internaldeletionVector.getFileSizeBytes());
     assertEquals("", internaldeletionVector.getPhysicalPath());
-    assertEquals(0, internaldeletionVector.offset());
+    assertEquals(0, internaldeletionVector.getOffset());
 
     Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));

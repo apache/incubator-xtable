@@ -26,11 +26,9 @@ import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.ToString;
-import lombok.experimental.Accessors;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.SuperBuilder;
 
-@Accessors(fluent = true)
 @SuperBuilder(toBuilder = true)
 @FieldDefaults(makeFinal = true, level = lombok.AccessLevel.PRIVATE)
 @Getter

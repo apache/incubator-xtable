@@ -160,7 +160,7 @@ public class DeltaConversionSource implements ConversionSource<Long> {
         InternalDeletionVector deletionVector =
             actionsConverter.extractDeletionVector(deltaLog, (AddFile) action);
         if (deletionVector != null) {
-          deletionVectors.put(deletionVector.dataFilePath(), deletionVector);
+          deletionVectors.put(deletionVector.getDataFilePath(), deletionVector);
         }
       } else if (action instanceof RemoveFile) {
         InternalDataFile dataFile =
