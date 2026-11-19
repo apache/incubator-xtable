@@ -24,11 +24,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -50,6 +53,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.hadoop.HadoopTables;
+import org.apache.iceberg.io.CloseableIterable;
+
 import org.apache.spark.sql.delta.DeltaLog;
 import org.apache.spark.sql.delta.actions.AddFile;
 import org.apache.spark.sql.delta.actions.DeletionVectorDescriptor;
@@ -60,7 +68,10 @@ import scala.Option;
 import org.apache.xtable.GenericTable;
 import org.apache.xtable.TestSparkDeltaTable;
 import org.apache.xtable.ValidationTestHelper;
+import org.apache.xtable.conversion.ConversionConfig;
+import org.apache.xtable.conversion.ConversionController;
 import org.apache.xtable.conversion.SourceTable;
+import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.model.CommitsBacklog;
 import org.apache.xtable.model.InstantsForIncrementalSync;
 import org.apache.xtable.model.InternalSnapshot;
@@ -71,6 +82,9 @@ import org.apache.xtable.model.storage.InternalFile;
 import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
+import org.apache.xtable.model.sync.SyncMode;
+import org.apache.xtable.model.sync.SyncResult;
+import org.apache.xtable.model.sync.SyncStatusCode;
 
 public class ITDeltaDeleteVectorConvert {
   @TempDir private static Path tempDir;
@@ -306,6 +320,82 @@ public class ITDeltaDeleteVectorConvert {
     validateDeletionVectorsInTableChanges(testTableStates, allTableChanges);
   }
 
+  /**
+   * The targets do not use deletion vectors yet. A source that now reports them, in snapshots and
+   * in incremental changes, must not make any target fail, and the Iceberg target must keep the
+   * same data files as the source.
+   */
+  @Test
+  public void testTargetsIgnoreDeletionVectors() {
+    createTableWithDeletionVectors(null);
+    List<Row> rows = testSparkDeltaTable.insertRows(50);
+    List<Row> rows1 = testSparkDeltaTable.insertRows(50);
+    // the deletion vectors of both files are stored in one file
+    testSparkDeltaTable.deleteRows(Arrays.asList(rows.get(3), rows1.get(4), rows1.get(7)));
+    validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 2, 3);
+
+    ConversionController conversionController = new ConversionController(new Configuration());
+    // first sync: a snapshot with deletion vectors
+    syncAndValidateTargets(conversionController, SyncMode.FULL);
+
+    // a deletion vector replaced
+    testSparkDeltaTable.deleteRows(rows1.subList(10, 12));
+    syncAndValidateTargets(conversionController, SyncMode.INCREMENTAL);
+
+    // deletion vectors removed with their data files
+    testSparkDeltaTable.runCompaction();
+    syncAndValidateTargets(conversionController, SyncMode.INCREMENTAL);
+
+    // a snapshot with a deletion vector, onto targets that already exist
+    testSparkDeltaTable.deleteRows(rows.subList(20, 22));
+    validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 1, 2);
+    syncAndValidateTargets(conversionController, SyncMode.FULL);
+  }
+
+  private void syncAndValidateTargets(ConversionController conversionController, SyncMode mode) {
+    List<String> targetFormats = Arrays.asList(TableFormat.ICEBERG, TableFormat.HUDI);
+    ConversionConfig conversionConfig =
+        ConversionConfig.builder()
+            .sourceTable(tableConfig)
+            .targetTables(
+                targetFormats.stream()
+                    .map(
+                        format ->
+                            TargetTable.builder()
+                                .name(testSparkDeltaTable.getTableName())
+                                .formatName(format)
+                                .basePath(testSparkDeltaTable.getBasePath())
+                                .build())
+                    .collect(Collectors.toList()))
+            .syncMode(mode)
+            .build();
+    Map<String, SyncResult> results =
+        conversionController.sync(conversionConfig, conversionSourceProvider);
+    for (String format : targetFormats) {
+      SyncResult result = results.get(format);
+      assertEquals(
+          SyncStatusCode.SUCCESS,
+          result.getTableFormatSyncStatus().getStatusCode(),
+          format + " " + mode + " sync: " + result.getErrorMessage());
+      assertEquals(mode, result.getMode(), format + " sync mode");
+    }
+
+    Table icebergTable =
+        new HadoopTables(new Configuration()).load(testSparkDeltaTable.getBasePath());
+    List<String> icebergDataFiles = new ArrayList<>();
+    try (CloseableIterable<FileScanTask> tasks = icebergTable.newScan().planFiles()) {
+      tasks.forEach(task -> icebergDataFiles.add(task.file().path().toString()));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    List<String> deltaDataFiles = new ArrayList<>(captureActiveFiles().keySet());
+    icebergDataFiles.replaceAll(path -> path.replaceFirst("file:///", "file:/"));
+    deltaDataFiles.replaceAll(path -> path.replaceFirst("file:///", "file:/"));
+    Collections.sort(icebergDataFiles);
+    Collections.sort(deltaDataFiles);
+    assertEquals(deltaDataFiles, icebergDataFiles);
+  }
+
   private void createTableWithDeletionVectors(String partitionField) {
     String tableName = GenericTable.getTableName();
     testSparkDeltaTable =
@@ -342,15 +432,18 @@ public class ITDeltaDeleteVectorConvert {
   }
 
   private TableState captureTableState(Set<Integer> deletedIds) {
-    Map<String, AddFile> activeFiles =
-        testSparkDeltaTable.getAllActiveFilesInfo().stream()
-            .collect(
-                Collectors.toMap(
-                    file -> getAddFileAbsolutePath(file, testSparkDeltaTable.getBasePath()),
-                    Function.identity()));
-    TableState state = new TableState(testSparkDeltaTable.getVersion(), activeFiles, deletedIds);
+    TableState state =
+        new TableState(testSparkDeltaTable.getVersion(), captureActiveFiles(), deletedIds);
     validateSnapshot(state);
     return state;
+  }
+
+  private Map<String, AddFile> captureActiveFiles() {
+    return testSparkDeltaTable.getAllActiveFilesInfo().stream()
+        .collect(
+            Collectors.toMap(
+                file -> getAddFileAbsolutePath(file, testSparkDeltaTable.getBasePath()),
+                Function.identity()));
   }
 
   /**
