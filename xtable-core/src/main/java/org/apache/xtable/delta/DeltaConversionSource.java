@@ -315,10 +315,13 @@ public class DeltaConversionSource implements ConversionSource<Long> {
   }
 
   private List<PartitionFileGroup> getInternalDataFiles(Snapshot snapshot, InternalSchema schema) {
-    try (DataFileIterator fileIterator = dataFileExtractor.iterator(snapshot, schema)) {
+    // the deletion vectors are collected in the same pass over the snapshot's files
+    List<InternalDeletionVector> deletionVectors = new ArrayList<>();
+    try (DataFileIterator fileIterator =
+        dataFileExtractor.iterator(snapshot, schema, deletionVectors::add)) {
       List<InternalDataFile> dataFiles = new ArrayList<>();
       fileIterator.forEachRemaining(dataFiles::add);
-      return PartitionFileGroup.fromFiles(dataFiles);
+      return PartitionFileGroup.fromFiles(dataFiles, deletionVectors);
     } catch (Exception e) {
       throw new ReadException("Failed to iterate through Delta data files", e);
     }

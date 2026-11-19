@@ -20,6 +20,7 @@ package org.apache.xtable.delta;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.Consumer;
 
 import lombok.Builder;
 
@@ -30,6 +31,7 @@ import org.apache.xtable.model.schema.InternalPartitionField;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.storage.FileFormat;
 import org.apache.xtable.model.storage.InternalDataFile;
+import org.apache.xtable.model.storage.InternalDeletionVector;
 import org.apache.xtable.spi.extractor.DataFileIterator;
 
 /** DeltaDataFileExtractor lets the consumer iterate over partitions. */
@@ -46,12 +48,29 @@ public class DeltaDataFileExtractor {
   private final DeltaActionsConverter actionsConverter = DeltaActionsConverter.getInstance();
 
   /**
-   * Initializes an iterator for Delta Lake files.
+   * Initializes an iterator for Delta Lake files. Deletion vectors are not reported.
    *
    * @return Delta table file iterator
    */
   public DataFileIterator iterator(Snapshot deltaSnapshot, InternalSchema schema) {
-    return new DeltaDataFileIterator(deltaSnapshot, schema, true);
+    return new DeltaDataFileIterator(deltaSnapshot, schema, true, null);
+  }
+
+  /**
+   * Initializes an iterator for Delta Lake files that also reports the deletion vectors of the
+   * files. When the iterator returns a data file that has a deletion vector, it first passes that
+   * deletion vector to {@code deletionVectorConsumer}. Deletion vector data is not read.
+   *
+   * @param deltaSnapshot the snapshot to iterate
+   * @param schema the schema of the table
+   * @param deletionVectorConsumer receives the deletion vector of each data file that has one
+   * @return Delta table file iterator
+   */
+  public DataFileIterator iterator(
+      Snapshot deltaSnapshot,
+      InternalSchema schema,
+      Consumer<InternalDeletionVector> deletionVectorConsumer) {
+    return new DeltaDataFileIterator(deltaSnapshot, schema, true, deletionVectorConsumer);
   }
 
   public class DeltaDataFileIterator implements DataFileIterator {
@@ -61,7 +80,10 @@ public class DeltaDataFileExtractor {
     private final Iterator<InternalDataFile> dataFilesIterator;
 
     private DeltaDataFileIterator(
-        Snapshot snapshot, InternalSchema schema, boolean includeColumnStats) {
+        Snapshot snapshot,
+        InternalSchema schema,
+        boolean includeColumnStats,
+        Consumer<InternalDeletionVector> deletionVectorConsumer) {
       this.fileFormat =
           actionsConverter.convertToFileFormat(snapshot.metadata().format().provider());
       this.fields = schema.getAllFields();
@@ -71,16 +93,25 @@ public class DeltaDataFileExtractor {
       this.dataFilesIterator =
           snapshot.allFiles().collectAsList().stream()
               .map(
-                  addFile ->
-                      actionsConverter.convertAddActionToInternalDataFile(
-                          addFile,
-                          snapshot,
-                          fileFormat,
-                          partitionFields,
-                          fields,
-                          includeColumnStats,
-                          partitionExtractor,
-                          fileStatsExtractor))
+                  addFile -> {
+                    if (deletionVectorConsumer != null) {
+                      InternalDeletionVector deletionVector =
+                          actionsConverter.extractDeletionVector(
+                              addFile, snapshot.deltaLog(), partitionFields, partitionExtractor);
+                      if (deletionVector != null) {
+                        deletionVectorConsumer.accept(deletionVector);
+                      }
+                    }
+                    return actionsConverter.convertAddActionToInternalDataFile(
+                        addFile,
+                        snapshot,
+                        fileFormat,
+                        partitionFields,
+                        fields,
+                        includeColumnStats,
+                        partitionExtractor,
+                        fileStatsExtractor);
+                  })
               .iterator();
     }
 

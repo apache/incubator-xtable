@@ -20,8 +20,6 @@ package org.apache.xtable.model.storage;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,16 +66,19 @@ public class PartitionFileGroup {
    */
   public static List<PartitionFileGroup> fromFiles(
       List<InternalDataFile> dataFiles, List<InternalDeletionVector> deletionVectors) {
-    Map<List<PartitionValue>, List<InternalFile>> filesGrouped = new LinkedHashMap<>();
+    // grouped the same way as fromFiles(List<InternalDataFile>), so the groups come out in the same
+    // order when there are no deletion vectors
+    Map<List<PartitionValue>, List<InternalFile>> filesGrouped =
+        dataFiles.stream()
+            .collect(
+                Collectors.groupingBy(
+                    InternalDataFile::getPartitionValues, Collectors.toCollection(ArrayList::new)));
     Map<List<PartitionValue>, Set<String>> dataFilePathsGrouped = new HashMap<>();
-    for (InternalDataFile dataFile : dataFiles) {
-      filesGrouped
-          .computeIfAbsent(dataFile.getPartitionValues(), key -> new ArrayList<>())
-          .add(dataFile);
-      dataFilePathsGrouped
-          .computeIfAbsent(dataFile.getPartitionValues(), key -> new HashSet<>())
-          .add(dataFile.getPhysicalPath());
-    }
+    filesGrouped.forEach(
+        (partitionValues, files) ->
+            dataFilePathsGrouped.put(
+                partitionValues,
+                files.stream().map(InternalFile::getPhysicalPath).collect(Collectors.toSet())));
     for (InternalDeletionVector deletionVector : deletionVectors) {
       Set<String> dataFilePaths = dataFilePathsGrouped.get(deletionVector.getPartitionValues());
       if (dataFilePaths == null || !dataFilePaths.contains(deletionVector.getDataFilePath())) {

@@ -21,6 +21,8 @@ package org.apache.xtable.delta;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -63,9 +65,11 @@ import org.apache.xtable.model.CommitsBacklog;
 import org.apache.xtable.model.InstantsForIncrementalSync;
 import org.apache.xtable.model.InternalSnapshot;
 import org.apache.xtable.model.TableChange;
+import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.InternalDeletionVector;
 import org.apache.xtable.model.storage.InternalFile;
 import org.apache.xtable.model.storage.InternalFilesDiff;
+import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
 
 public class ITDeltaDeleteVectorConvert {
@@ -74,6 +78,7 @@ public class ITDeltaDeleteVectorConvert {
 
   private DeltaConversionSourceProvider conversionSourceProvider;
   private TestSparkDeltaTable testSparkDeltaTable;
+  private SourceTable tableConfig;
   // ids of each data file in physical row order; data files never change, so each is read once
   private final Map<String, List<Integer>> physicalIdsByDataFile = new HashMap<>();
 
@@ -129,16 +134,7 @@ public class ITDeltaDeleteVectorConvert {
 
   @Test
   public void testInsertsUpsertsAndDeletes() {
-    String tableName = GenericTable.getTableName();
-    testSparkDeltaTable = new TestSparkDeltaTable(tableName, tempDir, sparkSession, null, false);
-
-    // enable deletion vectors for the test table
-    testSparkDeltaTable
-        .getSparkSession()
-        .sql(
-            "ALTER TABLE "
-                + tableName
-                + " SET TBLPROPERTIES ('delta.enableDeletionVectors' = true)");
+    createTableWithDeletionVectors(null);
 
     List<TableState> testTableStates = new ArrayList<>();
     List<TableChange> allTableChanges = new ArrayList<>();
@@ -212,19 +208,8 @@ public class ITDeltaDeleteVectorConvert {
     validateDeletedRecordCount(testSparkDeltaTable.getDeltaLog(), 0, 0);
     assertEquals(150L, testSparkDeltaTable.getNumRows());
 
-    SourceTable tableConfig =
-        SourceTable.builder()
-            .name(testSparkDeltaTable.getTableName())
-            .basePath(testSparkDeltaTable.getBasePath())
-            .formatName(TableFormat.DELTA)
-            .build();
     DeltaConversionSource conversionSource =
         conversionSourceProvider.getConversionSourceInstance(tableConfig);
-    InternalSnapshot internalSnapshot = conversionSource.getCurrentSnapshot();
-
-    List<String> activeDataFilePaths =
-        new ArrayList<>(testTableStates.get(testTableStates.size() - 1).activeFiles.keySet());
-    ValidationTestHelper.validateSnapshot(internalSnapshot, activeDataFilePaths);
 
     // Get changes in incremental format.
     InstantsForIncrementalSync instantsForIncrementalSync =
@@ -272,6 +257,75 @@ public class ITDeltaDeleteVectorConvert {
             .collect(Collectors.toList()));
   }
 
+  @Test
+  public void testDeletionVectorsInPartitionedTable() {
+    createTableWithDeletionVectors("level");
+    List<TableState> testTableStates = new ArrayList<>();
+    Set<Integer> deletedIds = new HashSet<>();
+    List<Row> rows = testSparkDeltaTable.insertRows(100);
+    Long timestamp1 = testSparkDeltaTable.getLastCommitTimestamp();
+    testTableStates.add(captureTableState(deletedIds));
+
+    // one DELETE across partitions stores the deletion vectors of several files in one file
+    deleteRows(rows.subList(0, 30), deletedIds);
+    TableState afterDelete = captureTableState(deletedIds);
+    testTableStates.add(afterDelete);
+    List<DeletionVectorDescriptor> deletionVectors =
+        afterDelete.activeFiles.values().stream()
+            .map(AddFile::deletionVector)
+            .filter(deletionVector -> deletionVector != null)
+            .collect(Collectors.toList());
+    assertTrue(deletionVectors.size() > 1);
+    assertEquals(
+        1,
+        deletionVectors.stream()
+            .map(deletionVector -> deletionVector.absolutePath(tablePath()))
+            .distinct()
+            .count());
+
+    deleteRows(rows.subList(30, 40), deletedIds);
+    testTableStates.add(captureTableState(deletedIds));
+    assertEquals(60L, testSparkDeltaTable.getNumRows());
+
+    DeltaConversionSource conversionSource =
+        conversionSourceProvider.getConversionSourceInstance(tableConfig);
+    CommitsBacklog<Long> commitsBacklog =
+        conversionSource.getCommitsBacklog(
+            InstantsForIncrementalSync.builder()
+                .lastSyncInstant(Instant.ofEpochMilli(timestamp1))
+                .build());
+    List<TableChange> allTableChanges = new ArrayList<>();
+    for (Long version : commitsBacklog.getCommitsToProcess()) {
+      allTableChanges.add(conversionSource.getTableChangeForCommit(version));
+    }
+    ValidationTestHelper.validateTableChanges(
+        testTableStates.stream()
+            .map(state -> new ArrayList<>(state.activeFiles.keySet()))
+            .collect(Collectors.toList()),
+        allTableChanges);
+    validateDeletionVectorsInTableChanges(testTableStates, allTableChanges);
+  }
+
+  private void createTableWithDeletionVectors(String partitionField) {
+    String tableName = GenericTable.getTableName();
+    testSparkDeltaTable =
+        new TestSparkDeltaTable(tableName, tempDir, sparkSession, partitionField, false);
+    tableConfig =
+        SourceTable.builder()
+            .name(testSparkDeltaTable.getTableName())
+            .basePath(testSparkDeltaTable.getBasePath())
+            .formatName(TableFormat.DELTA)
+            .build();
+
+    // enable deletion vectors for the test table
+    testSparkDeltaTable
+        .getSparkSession()
+        .sql(
+            "ALTER TABLE "
+                + tableName
+                + " SET TBLPROPERTIES ('delta.enableDeletionVectors' = true)");
+  }
+
   private void restoreToVersion(
       long version, List<TableState> testTableStates, Set<Integer> deletedIds) {
     testSparkDeltaTable.getDeltaTable().restoreToVersion(version);
@@ -294,7 +348,49 @@ public class ITDeltaDeleteVectorConvert {
                 Collectors.toMap(
                     file -> getAddFileAbsolutePath(file, testSparkDeltaTable.getBasePath()),
                     Function.identity()));
-    return new TableState(testSparkDeltaTable.getVersion(), activeFiles, deletedIds);
+    TableState state = new TableState(testSparkDeltaTable.getVersion(), activeFiles, deletedIds);
+    validateSnapshot(state);
+    return state;
+  }
+
+  /**
+   * Checks the snapshot of the table as of {@code state}: its data files, and a deletion vector
+   * next to each data file that has one in Delta, with the right ordinals. A data file keeps its
+   * physical record count.
+   */
+  private void validateSnapshot(TableState state) {
+    InternalSnapshot internalSnapshot =
+        conversionSourceProvider.getConversionSourceInstance(tableConfig).getCurrentSnapshot();
+    ValidationTestHelper.validateSnapshot(
+        internalSnapshot, new ArrayList<>(state.activeFiles.keySet()));
+
+    Map<String, InternalDeletionVector> deletionVectors = new HashMap<>();
+    for (PartitionFileGroup group : internalSnapshot.getPartitionedDataFiles()) {
+      Set<String> dataFilePathsInGroup =
+          group.getDataFiles().stream()
+              .map(InternalFile::getPhysicalPath)
+              .collect(Collectors.toSet());
+      for (InternalDeletionVector deletionVector : group.getDeletionVectors()) {
+        assertTrue(dataFilePathsInGroup.contains(deletionVector.getDataFilePath()));
+        assertNull(deletionVectors.put(deletionVector.getDataFilePath(), deletionVector));
+      }
+      for (InternalDataFile dataFile : group.getDataFiles()) {
+        if (state.activeFiles.get(dataFile.getPhysicalPath()).deletionVector() != null) {
+          assertEquals(
+              physicalIds(dataFile.getPhysicalPath()).size(),
+              dataFile.getRecordCount(),
+              "record count of " + dataFile.getPhysicalPath());
+        }
+      }
+    }
+    Map<String, DeletionVectorDescriptor> expected = new HashMap<>();
+    state.activeFiles.forEach(
+        (dataFilePath, file) -> {
+          if (file.deletionVector() != null) {
+            expected.put(dataFilePath, file.deletionVector());
+          }
+        });
+    assertDeletionVectors(state, expected, deletionVectors);
   }
 
   private void validateDeletionVectorsInTableChanges(
@@ -397,17 +493,20 @@ public class ITDeltaDeleteVectorConvert {
   }
 
   private long[] expectedOrdinals(String dataFilePath, Set<Integer> deletedIds) {
-    List<Integer> ids =
-        physicalIdsByDataFile.computeIfAbsent(
-            dataFilePath,
-            path ->
-                sparkSession.read().parquet(path).select("id").collectAsList().stream()
-                    .map(row -> row.getInt(0))
-                    .collect(Collectors.toList()));
+    List<Integer> ids = physicalIds(dataFilePath);
     return IntStream.range(0, ids.size())
         .filter(position -> deletedIds.contains(ids.get(position)))
         .asLongStream()
         .toArray();
+  }
+
+  private List<Integer> physicalIds(String dataFilePath) {
+    return physicalIdsByDataFile.computeIfAbsent(
+        dataFilePath,
+        path ->
+            sparkSession.read().parquet(path).select("id").collectAsList().stream()
+                .map(row -> row.getInt(0))
+                .collect(Collectors.toList()));
   }
 
   private static long[] toArray(PrimitiveIterator.OfLong iterator) {
