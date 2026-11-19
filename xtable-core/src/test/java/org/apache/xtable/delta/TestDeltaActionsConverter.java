@@ -48,138 +48,98 @@ import org.apache.xtable.model.storage.InternalDeletionVector;
 class TestDeltaActionsConverter {
 
   private final String basePath = "https://container.blob.core.windows.net/tablepath/";
+  private final String dataFilePath = "data_file";
   private final int size = 372;
   private final long time = 376;
   private final boolean dataChange = true;
   private final String stats = "";
   private final int cardinality = 42;
   private final int offset = 634;
+  private final long[] ordinals = {45, 78, 98};
 
   @Test
   void extractMissingDeletionVector() {
     DeltaActionsConverter actionsConverter = DeltaActionsConverter.getInstance();
-
-    String filePath = basePath + "file_path";
     Snapshot snapshot = Mockito.mock(Snapshot.class);
 
-    DeletionVectorDescriptor deletionVector = null;
-    AddFile addFileAction =
-        new AddFile(filePath, null, size, time, dataChange, stats, null, deletionVector);
-    InternalDeletionVector internaldeletionVector =
-        actionsConverter.extractDeletionVector(snapshot, addFileAction);
-    assertNull(internaldeletionVector);
+    AddFile addFileAction = addFile(basePath + "file_path", null);
+    assertNull(actionsConverter.extractDeletionVector(snapshot, addFileAction));
   }
 
   @Test
   void extractDeletionVectorInFileAbsolutePath() {
-    DeltaActionsConverter actionsConverter = spy(DeltaActionsConverter.getInstance());
-
-    String dataFilePath = "data_file";
     String deleteFilePath = "https://container.blob.core.windows.net/tablepath/delete_file";
-    Snapshot snapshot = Mockito.mock(Snapshot.class);
-
     DeletionVectorDescriptor deletionVector =
         DeletionVectorDescriptor.onDiskWithAbsolutePath(
             deleteFilePath, size, cardinality, Option.apply(offset), Option.empty());
 
-    AddFile addFileAction =
-        new AddFile(dataFilePath, null, size, time, dataChange, stats, null, deletionVector);
-
-    Configuration conf = new Configuration();
-    DeltaLog deltaLog = Mockito.mock(DeltaLog.class);
-    when(snapshot.deltaLog()).thenReturn(deltaLog);
-    when(deltaLog.dataPath()).thenReturn(new Path(basePath));
-    when(deltaLog.newDeltaHadoopConf()).thenReturn(conf);
-
-    long[] ordinals = {45, 78, 98};
-    Mockito.doReturn(ordinals)
-        .when(actionsConverter)
-        .parseOrdinalFile(conf, new Path(deleteFilePath), size, offset);
-
-    InternalDeletionVector internaldeletionVector =
-        actionsConverter.extractDeletionVector(snapshot, addFileAction);
-    assertNotNull(internaldeletionVector);
-    assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
-    assertEquals(deleteFilePath, internaldeletionVector.getPhysicalPath());
-    assertEquals(cardinality, internaldeletionVector.getRecordCount());
-    assertEquals(size, internaldeletionVector.getFileSizeBytes());
-
-    Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
-    Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
-    assertFalse(iterator.hasNext());
+    assertOnDiskDeletionVectorExtracted(deletionVector, deleteFilePath);
   }
 
   @Test
   void extractDeletionVectorInFileRelativePath() {
-    DeltaActionsConverter actionsConverter = spy(DeltaActionsConverter.getInstance());
-
-    String dataFilePath = "data_file";
     UUID deleteFileId = UUID.randomUUID();
     String deleteFilePath = basePath + "deletion_vector_" + deleteFileId + ".bin";
-    Snapshot snapshot = Mockito.mock(Snapshot.class);
-
     DeletionVectorDescriptor deletionVector =
         DeletionVectorDescriptor.onDiskWithRelativePath(
             deleteFileId, "", size, cardinality, Option.apply(offset), Option.empty());
 
-    AddFile addFileAction =
-        new AddFile(dataFilePath, null, size, time, dataChange, stats, null, deletionVector);
-
-    Configuration conf = new Configuration();
-    DeltaLog deltaLog = Mockito.mock(DeltaLog.class);
-    when(snapshot.deltaLog()).thenReturn(deltaLog);
-    when(deltaLog.dataPath()).thenReturn(new Path(basePath));
-    when(deltaLog.newDeltaHadoopConf()).thenReturn(conf);
-
-    long[] ordinals = {45, 78, 98};
-    Mockito.doReturn(ordinals)
-        .when(actionsConverter)
-        .parseOrdinalFile(conf, new Path(deleteFilePath), size, offset);
-
-    InternalDeletionVector internaldeletionVector =
-        actionsConverter.extractDeletionVector(snapshot, addFileAction);
-    assertNotNull(internaldeletionVector);
-    assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
-    assertEquals(deleteFilePath, internaldeletionVector.getPhysicalPath());
-    assertEquals(cardinality, internaldeletionVector.getRecordCount());
-    assertEquals(size, internaldeletionVector.getFileSizeBytes());
-
-    Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
-    Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
-    assertFalse(iterator.hasNext());
+    assertOnDiskDeletionVectorExtracted(deletionVector, deleteFilePath);
   }
 
   @Test
   void extractInlineDeletionVector() {
-    DeltaActionsConverter actionsConverter = spy(DeltaActionsConverter.getInstance());
-
-    String dataFilePath = "data_file";
-    Snapshot snapshot = Mockito.mock(Snapshot.class);
-
-    long[] ordinals = {45, 78, 98};
+    DeltaActionsConverter actionsConverter = DeltaActionsConverter.getInstance();
     RoaringBitmapArray rbm = new RoaringBitmapArray();
     Arrays.stream(ordinals).forEach(rbm::add);
     byte[] bytes = rbm.serializeAsByteArray(RoaringBitmapArrayFormat.Portable());
-
     DeletionVectorDescriptor deletionVector =
         DeletionVectorDescriptor.inlineInLog(bytes, cardinality);
 
-    AddFile addFileAction =
-        new AddFile(dataFilePath, null, size, time, dataChange, stats, null, deletionVector);
+    InternalDeletionVector internalDeletionVector =
+        actionsConverter.extractDeletionVector(
+            mockSnapshot(new Configuration()), addFile(dataFilePath, deletionVector));
+    assertDeletionVector(internalDeletionVector, "", bytes.length);
+  }
 
+  private void assertOnDiskDeletionVectorExtracted(
+      DeletionVectorDescriptor deletionVector, String expectedDeleteFilePath) {
+    DeltaActionsConverter actionsConverter = spy(DeltaActionsConverter.getInstance());
+    Configuration conf = new Configuration();
+    Snapshot snapshot = mockSnapshot(conf);
+    Mockito.doReturn(ordinals)
+        .when(actionsConverter)
+        .parseOrdinalFile(conf, new Path(expectedDeleteFilePath), size, offset);
+
+    InternalDeletionVector internalDeletionVector =
+        actionsConverter.extractDeletionVector(snapshot, addFile(dataFilePath, deletionVector));
+    assertDeletionVector(internalDeletionVector, expectedDeleteFilePath, size);
+  }
+
+  private AddFile addFile(String path, DeletionVectorDescriptor deletionVector) {
+    return new AddFile(path, null, size, time, dataChange, stats, null, deletionVector);
+  }
+
+  private Snapshot mockSnapshot(Configuration conf) {
+    Snapshot snapshot = Mockito.mock(Snapshot.class);
     DeltaLog deltaLog = Mockito.mock(DeltaLog.class);
     when(snapshot.deltaLog()).thenReturn(deltaLog);
     when(deltaLog.dataPath()).thenReturn(new Path(basePath));
+    when(deltaLog.newDeltaHadoopConf()).thenReturn(conf);
+    return snapshot;
+  }
 
-    InternalDeletionVector internaldeletionVector =
-        actionsConverter.extractDeletionVector(snapshot, addFileAction);
-    assertNotNull(internaldeletionVector);
-    assertEquals(basePath + dataFilePath, internaldeletionVector.getDataFilePath());
-    assertEquals(cardinality, internaldeletionVector.getRecordCount());
-    assertEquals(bytes.length, internaldeletionVector.getFileSizeBytes());
-    assertEquals("", internaldeletionVector.getPhysicalPath());
+  private void assertDeletionVector(
+      InternalDeletionVector internalDeletionVector,
+      String expectedPhysicalPath,
+      long expectedSizeInBytes) {
+    assertNotNull(internalDeletionVector);
+    assertEquals(basePath + dataFilePath, internalDeletionVector.getDataFilePath());
+    assertEquals(expectedPhysicalPath, internalDeletionVector.getPhysicalPath());
+    assertEquals(cardinality, internalDeletionVector.getRecordCount());
+    assertEquals(expectedSizeInBytes, internalDeletionVector.getFileSizeBytes());
 
-    Iterator<Long> iterator = internaldeletionVector.ordinalsIterator();
+    Iterator<Long> iterator = internalDeletionVector.ordinalsIterator();
     Arrays.stream(ordinals).forEach(o -> assertEquals(o, iterator.next()));
     assertFalse(iterator.hasNext());
   }
