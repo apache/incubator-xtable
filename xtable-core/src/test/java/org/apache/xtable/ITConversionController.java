@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -84,11 +86,14 @@ import org.apache.hudi.common.model.HoodieTableType;
 import org.apache.hudi.common.table.HoodieTableVersion;
 import org.apache.hudi.common.table.timeline.HoodieInstant;
 
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.hadoop.HadoopTables;
+import org.apache.iceberg.io.CloseableIterable;
 
 import org.apache.spark.sql.delta.DeltaLog;
+import org.apache.spark.sql.delta.actions.AddFile;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1214,6 +1219,99 @@ public class ITConversionController {
       conversionController.sync(conversionConfig, conversionSourceProvider);
       checkDatasetEquivalence(DELTA, table, Collections.singletonList(ICEBERG), 30);
     }
+  }
+
+  /**
+   * The targets do not write deletion vectors yet. A Delta source that reports them, in snapshots
+   * and in incremental changes, must not make the Iceberg or Hudi target fail, and the Iceberg
+   * target must keep the same data files as the source.
+   */
+  @Test
+  public void testTargetsIgnoreDeltaDeletionVectors() {
+    String tableName = getTableName();
+    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(DELTA);
+    try (TestSparkDeltaTable table =
+        TestSparkDeltaTable.forStandardSchemaAndPartitioning(
+            tableName, tempDir, sparkSession, null)) {
+      enableDeletionVectors(table);
+      List<Row> rows = table.insertRows(50);
+      List<Row> rows1 = table.insertRows(50);
+      // the deletion vectors of both files are stored in one file
+      table.deleteRows(Arrays.asList(rows.get(3), rows1.get(4), rows1.get(7)));
+      assertEquals(2, filesWithDeletionVectors(table).size());
+
+      // first sync: a snapshot with deletion vectors
+      syncAndCheckDataFiles(table, conversionSourceProvider, SyncMode.FULL);
+
+      // a deletion vector replaced
+      table.deleteRows(rows1.subList(10, 12));
+      syncAndCheckDataFiles(table, conversionSourceProvider, SyncMode.INCREMENTAL);
+
+      // deletion vectors removed with their data files
+      table.runCompaction();
+      syncAndCheckDataFiles(table, conversionSourceProvider, SyncMode.INCREMENTAL);
+
+      // a snapshot with a deletion vector, onto targets that already exist
+      table.deleteRows(rows.subList(20, 22));
+      assertEquals(1, filesWithDeletionVectors(table).size());
+      syncAndCheckDataFiles(table, conversionSourceProvider, SyncMode.FULL);
+    }
+  }
+
+  /**
+   * Syncs the Delta table to Iceberg and Hudi, and checks that both syncs succeed in the given mode
+   * and that the Iceberg target has the same data files as the Delta table.
+   */
+  private void syncAndCheckDataFiles(
+      TestSparkDeltaTable table,
+      ConversionSourceProvider<?> conversionSourceProvider,
+      SyncMode syncMode) {
+    List<String> targetTableFormats = Arrays.asList(ICEBERG, HUDI);
+    ConversionConfig conversionConfig =
+        getTableSyncConfig(
+            DELTA, syncMode, table.getTableName(), table, targetTableFormats, null, null);
+    Map<String, SyncResult> results =
+        conversionController.sync(conversionConfig, conversionSourceProvider);
+    for (String format : targetTableFormats) {
+      SyncResult result = results.get(format);
+      assertEquals(
+          SyncStatusCode.SUCCESS,
+          result.getTableFormatSyncStatus().getStatusCode(),
+          format + " " + syncMode + " sync: " + result.getErrorMessage());
+      assertEquals(syncMode, result.getMode(), format + " sync mode");
+    }
+
+    Table icebergTable = new HadoopTables(jsc.hadoopConfiguration()).load(table.getDataPath());
+    List<String> icebergDataFiles = new ArrayList<>();
+    try (CloseableIterable<FileScanTask> tasks = icebergTable.newScan().planFiles()) {
+      tasks.forEach(task -> icebergDataFiles.add(withoutScheme(task.file().location())));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    List<String> deltaDataFiles =
+        table.getAllActiveFiles().stream()
+            .map(ITConversionController::withoutScheme)
+            .collect(Collectors.toList());
+    Collections.sort(icebergDataFiles);
+    Collections.sort(deltaDataFiles);
+    assertEquals(deltaDataFiles, icebergDataFiles);
+  }
+
+  private void enableDeletionVectors(TestSparkDeltaTable table) {
+    sparkSession.sql(
+        String.format(
+            "ALTER TABLE delta.`%s` SET TBLPROPERTIES ('delta.enableDeletionVectors' = 'true')",
+            table.getBasePath()));
+  }
+
+  private static List<AddFile> filesWithDeletionVectors(TestSparkDeltaTable table) {
+    return table.getAllActiveFilesInfo().stream()
+        .filter(file -> file.deletionVector() != null)
+        .collect(Collectors.toList());
+  }
+
+  private static String withoutScheme(String path) {
+    return new org.apache.hadoop.fs.Path(path).toUri().getPath();
   }
 
   @Test
