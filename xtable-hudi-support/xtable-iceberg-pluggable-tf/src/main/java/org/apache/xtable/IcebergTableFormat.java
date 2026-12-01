@@ -731,9 +731,6 @@ public class IcebergTableFormat implements HoodieTableFormat {
 
   private HudiIncrementalTableChangeExtractor getHudiTableExtractor(
       HoodieTableMetaClient metaClient, FileSystemViewManager viewManager) {
-    // The Hadoop configuration can also set the format version, which init does not see.
-    requireDeletionVectorsForMergeOnRead(
-        metaClient.getTableConfig(), IcebergFormatConfig.of(metaClient));
     PathBasedPartitionSpecExtractor sourcePartitionSpecExtractor =
         sourcePartitionSpecExtractor(metaClient.getTableConfig());
     return new HudiIncrementalTableChangeExtractor(

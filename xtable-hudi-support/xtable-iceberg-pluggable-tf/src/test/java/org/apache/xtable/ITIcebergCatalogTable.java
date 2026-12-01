@@ -193,11 +193,7 @@ class ITIcebergCatalogTable {
 
       // A reader without the catalog settings looks for the Iceberg table at the base path, and
       // has to refuse the table rather than take its commits for pending ones.
-      Exception withoutCatalog =
-          assertThrows(Exception.class, () -> reconstructedTimeline(basePath));
-      assertTrue(
-          rootCause(withoutCatalog).getMessage().contains("but no Iceberg table at"),
-          rootCause(withoutCatalog).getMessage());
+      assertRefusedWithoutTheCatalog(basePath);
     }
   }
 
@@ -215,6 +211,26 @@ class ITIcebergCatalogTable {
       assertIcebergReferencesExactly(rolledBack, Collections.emptyList());
       assertMatchesHudi(table, rolledBack, Collections.singleton(commit1));
       assertNothingPending(reconstructedTimeline(table.getBasePath(), jobConf(table)));
+    }
+  }
+
+  @Test
+  void aJobWithoutTheCatalogRefusesTheTableWhenTheFirstCommitLeftItsMarkers() throws IOException {
+    try (TestJavaHudiTable table = create(tableName, tempDir)) {
+      String commit = table.startCommit();
+      table.insertRecordsWithCommitAlreadyStarted(table.generateRecords(20), commit, true);
+      // As when the writer stops after publishing the commit and before deleting its markers.
+      HoodieTableMetaClient metaClient = table.getMetaClient();
+      metaClient
+          .getStorage()
+          .createDirectory(new StoragePath(metaClient.getMarkerFolderPath(commit)));
+
+      assertRefusedWithoutTheCatalog(table.getBasePath());
+      assertEquals(
+          Collections.singletonList(commit),
+          completedCommitTimes(reconstructedTimeline(table.getBasePath(), jobConf(table))));
+      assertIcebergReferencesExactly(
+          catalog.loadTable(identifier), table.getAllLatestBaseFilePaths());
     }
   }
 
@@ -325,6 +341,13 @@ class ITIcebergCatalogTable {
 
   private static Configuration jobConf(TestJavaHudiTable table) {
     return (Configuration) table.getMetaClient().getStorageConf().unwrap();
+  }
+
+  private static void assertRefusedWithoutTheCatalog(String basePath) {
+    Exception refusal = assertThrows(Exception.class, () -> reconstructedTimeline(basePath));
+    String message = rootCause(refusal).getMessage();
+    assertTrue(
+        message.contains("written through a catalog, but this job names no catalog"), message);
   }
 
   private static Throwable rootCause(Throwable error) {

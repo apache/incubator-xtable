@@ -178,6 +178,7 @@ public class IcebergActiveTimeline extends ActiveTimelineV2 {
         IcebergTableManager.of((Configuration) metaClient.getStorageConf().unwrap());
     IcebergFormatConfig formatConfig = IcebergFormatConfig.of(metaClient);
     if (!formatConfig.tableExists(icebergTableManager, metaClient)) {
+      requireNoCatalogTableAtBasePath(metaClient, formatConfig);
       return instantsBeforeTheFirstSnapshot(
           metaClient.getTableConfig().getTableName(),
           metaClient.getBasePath(),
@@ -281,6 +282,43 @@ public class IcebergActiveTimeline extends ActiveTimelineV2 {
                     : instant)
         .sorted(InstantComparatorV2.REQUESTED_TIME_BASED_COMPARATOR)
         .collect(Collectors.toList());
+  }
+
+  /**
+   * The catalog is a setting of the job, so a job without it looks for the Iceberg table at the
+   * base path. Iceberg metadata there that the path-based lookup does not load was written through
+   * a catalog; taking the table for one without a snapshot would make a commit whose markers are
+   * left over look pending, roll it back and start a second Iceberg table at the same location.
+   *
+   * @throws IllegalStateException when the job names no catalog and the base path holds Iceberg
+   *     metadata files
+   */
+  private static void requireNoCatalogTableAtBasePath(
+      HoodieTableMetaClient metaClient, IcebergFormatConfig formatConfig) {
+    if (formatConfig.getCatalogConfig() != null) {
+      return;
+    }
+    StoragePath metadataDirectory = new StoragePath(metaClient.getBasePath(), "metadata");
+    boolean written;
+    try {
+      written =
+          metaClient.getStorage().exists(metadataDirectory)
+              && metaClient.getStorage().listDirectEntries(metadataDirectory).stream()
+                  .anyMatch(info -> info.getPath().getName().endsWith(".metadata.json"));
+    } catch (IOException e) {
+      throw new HoodieIOException("Unable to list the Iceberg metadata at " + metadataDirectory, e);
+    }
+    if (written) {
+      throw new IllegalStateException(
+          String.format(
+              "Table %s has Iceberg metadata at %s written through a catalog, but this job names"
+                  + " no catalog: set %s and the other catalog settings of the jobs that write the"
+                  + " table (spark.hadoop.%s in Spark)",
+              metaClient.getTableConfig().getTableName(),
+              metadataDirectory,
+              IcebergFormatConfig.HADOOP_CATALOG_IMPL,
+              IcebergFormatConfig.HADOOP_CATALOG_IMPL));
+    }
   }
 
   private static boolean hasMarkers(HoodieTableMetaClient metaClient, HoodieInstant instant) {
