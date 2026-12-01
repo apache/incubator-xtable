@@ -58,7 +58,7 @@ public class IcebergFormatConfig {
   /** Dot separated namespace of the Iceberg table, for example {@code db} or {@code a.b}. */
   public static final String NAMESPACE = PREFIX + "namespace";
 
-  public static final String FORMAT_VERSION = PREFIX + "format-version";
+  public static final String FORMAT_VERSION = PREFIX + "format.version";
 
   public static final String HADOOP_PREFIX = "xtable.iceberg.catalog.";
   public static final String HADOOP_CATALOG_NAME = HADOOP_PREFIX + "name";
