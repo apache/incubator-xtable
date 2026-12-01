@@ -122,7 +122,9 @@ public class DeltaKernelDataFileUpdatesExtractor {
           // Configuration)
           String fullPath =
               DeltaKernelActionsConverter.getFullPathToFile(removeFile.getPath(), engine, table);
-          previousFiles.put(fullPath, removeFile);
+          if (previousFiles.putIfAbsent(DeltaPathUtils.fileIdentity(fullPath), removeFile) != null) {
+            throw new IllegalStateException("Duplicate data file in the Delta snapshot: " + fullPath);
+          }
         }
       } catch (Exception e) {
         throw new ReadException("Failed to scan existing Delta files", e);
@@ -139,7 +141,7 @@ public class DeltaKernelDataFileUpdatesExtractor {
     }
 
     FilesDiff<InternalFile, RowBackedAction> diff =
-        InternalFilesDiff.findNewAndRemovedFiles(partitionedDataFiles, previousFiles);
+        DeltaPathUtils.diffSnapshotFiles(partitionedDataFiles, previousFiles);
 
     return applyDiff(
         diff.getFilesAdded(), diff.getFilesRemoved(), tableSchema, basePath, physicalSchema);

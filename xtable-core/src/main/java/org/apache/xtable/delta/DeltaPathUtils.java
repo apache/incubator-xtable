@@ -19,13 +19,20 @@
 package org.apache.xtable.delta;
 
 import java.net.URI;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import org.apache.hadoop.fs.Path;
 
+import org.apache.xtable.model.storage.FilesDiff;
+import org.apache.xtable.model.storage.InternalFile;
+import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.paths.PathUtils;
 
 /**
@@ -72,6 +79,23 @@ public class DeltaPathUtils {
     return isUnderBasePath(tableBasePath, dataFilePath)
         ? PathUtils.getRelativePath(dataFilePath, tableBasePath)
         : dataFilePath;
+  }
+
+  /** Returns a comparison key without changing the path that is written to the Delta log. */
+  public static String fileIdentity(String path) {
+    String s3aPrefix = "s3a://";
+    return path.startsWith(s3aPrefix) ? "s3://" + path.substring(s3aPrefix.length()) : path;
+  }
+
+  /** Compares snapshot files to previous Delta files keyed by {@link #fileIdentity}. */
+  public static <P> FilesDiff<InternalFile, P> diffSnapshotFiles(
+      List<PartitionFileGroup> latestFileGroups, Map<String, P> previousFilesByIdentity) {
+    Map<String, InternalFile> latestFilesByIdentity =
+        latestFileGroups.stream()
+            .flatMap(group -> group.getFiles().stream())
+            .collect(
+                Collectors.toMap(file -> fileIdentity(file.getPhysicalPath()), Function.identity()));
+    return FilesDiff.findNewAndRemovedFiles(latestFilesByIdentity, previousFilesByIdentity);
   }
 
   private static boolean isUnderBasePath(String tableBasePath, String dataFilePath) {
