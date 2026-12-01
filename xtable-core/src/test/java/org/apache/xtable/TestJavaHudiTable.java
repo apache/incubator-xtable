@@ -69,6 +69,9 @@ public class TestJavaHudiTable extends TestAbstractHudiTable {
   @Getter(value = AccessLevel.PROTECTED)
   private HoodieJavaWriteClient<HoodieAvroPayload> writeClient;
 
+  /** Prefix of the table properties that are set in the Hadoop configuration instead. */
+  public static final String HADOOP_PREFIX = "hadoop.";
+
   private final Configuration conf;
   private final boolean addFieldIds;
 
@@ -350,6 +353,14 @@ public class TestJavaHudiTable extends TestAbstractHudiTable {
         tableVersionFrom(tableProperties, tableVersionFrom(tableFormatOverrides(), tableVersion));
     this.conf = new Configuration();
     this.conf.set("parquet.avro.write-old-list-structure", "false");
+    // Properties under "hadoop." go to the Hadoop configuration, as job settings that the table
+    // does not keep.
+    tableProperties.stringPropertyNames().stream()
+        .filter(key -> key.startsWith(HADOOP_PREFIX))
+        .forEach(
+            key ->
+                this.conf.set(
+                    key.substring(HADOOP_PREFIX.length()), tableProperties.getProperty(key)));
     this.addFieldIds = addFieldIds;
     // The caller's properties also override the defaults this class puts in the write config, so a
     // test can turn off features that its table format does not support, such as the metadata

@@ -29,6 +29,7 @@ import lombok.Getter;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 
+import org.apache.hudi.common.table.HoodieTableConfig;
 import org.apache.hudi.common.table.HoodieTableMetaClient;
 
 import org.apache.iceberg.Table;
@@ -39,31 +40,28 @@ import org.apache.xtable.iceberg.IcebergCatalogConfig;
 import org.apache.xtable.iceberg.IcebergTableManager;
 
 /**
- * Settings of the Iceberg pluggable table format for one Hudi table, read from {@code
- * hoodie.properties} under the {@code hoodie.table.format.iceberg.} prefix so that every writer and
- * table service publishes to the same Iceberg table. When the table config names no catalog, the
- * catalog is taken from the Hadoop configuration under {@code xtable.iceberg.catalog.}, and without
- * either the Iceberg metadata is kept at the Hudi base path.
+ * Settings of the Iceberg pluggable table format for one Hudi table. The table config keeps only
+ * what belongs to the table: {@code hoodie.table.format=ICEBERG} and the Iceberg format version the
+ * table is created with, {@value #FORMAT_VERSION}. The catalog and the namespace can change on the
+ * table, so as in Iceberg they are settings of the job, taken from the Hadoop configuration (in
+ * Spark, under {@code spark.hadoop.}): the catalog from {@code xtable.iceberg.catalog.}, without
+ * which the Iceberg metadata is kept at the Hudi base path, and the namespace from {@value
+ * #HADOOP_NAMESPACE}. The Iceberg table is named after the Hudi table.
  *
- * <p>A table the format creates gets the format version from the table config, else from {@code
- * xtable.iceberg.format-version} in the Hadoop configuration, else {@value
+ * <p>A table the format creates gets the format version from the table config, else {@value
  * #DEFAULT_FORMAT_VERSION}; an existing table keeps its version.
  */
 @Getter
 public class IcebergFormatConfig {
   public static final String PREFIX = "hoodie.table.format.iceberg.";
-  public static final String CATALOG_NAME = PREFIX + "catalog.name";
-  public static final String CATALOG_IMPL = PREFIX + "catalog.impl";
-  public static final String CATALOG_OPTION_PREFIX = PREFIX + "catalog.option.";
-  /** Dot separated namespace of the Iceberg table, for example {@code db} or {@code a.b}. */
-  public static final String NAMESPACE = PREFIX + "namespace";
-
   public static final String FORMAT_VERSION = PREFIX + "format.version";
 
   public static final String HADOOP_PREFIX = "xtable.iceberg.catalog.";
   public static final String HADOOP_CATALOG_NAME = HADOOP_PREFIX + "name";
   public static final String HADOOP_CATALOG_IMPL = HADOOP_PREFIX + "impl";
   public static final String HADOOP_CATALOG_OPTION_PREFIX = HADOOP_PREFIX + "option.";
+  /** Dot separated namespace of the Iceberg table, for example {@code db} or {@code a.b}. */
+  public static final String HADOOP_NAMESPACE = "xtable.iceberg.namespace";
 
   static final String DEFAULT_CATALOG_NAME = "iceberg";
   static final int DEFAULT_FORMAT_VERSION = 3;
@@ -91,24 +89,55 @@ public class IcebergFormatConfig {
 
   /**
    * @param tableConfig the table's {@code hoodie.properties}
-   * @param hadoopConf consulted for the catalog and the format version only when the table config
-   *     sets none; may be null
-   * @throws IllegalArgumentException when a catalog is named without an implementation, or the
-   *     format version is not 2 or 3
+   * @param hadoopConf the source of the catalog and the namespace; may be null
+   * @throws IllegalArgumentException when the table config holds a {@value #PREFIX} key other than
+   *     {@value #FORMAT_VERSION}, or the format version is not 2 or 3
    */
   public static IcebergFormatConfig of(Properties tableConfig, Configuration hadoopConf) {
-    String namespace = tableConfig.getProperty(NAMESPACE);
+    requireNoJobSettings(tableConfig);
+    String namespace = hadoopConf == null ? null : hadoopConf.get(HADOOP_NAMESPACE);
     return new IcebergFormatConfig(
-        catalogConfig(tableConfig, hadoopConf),
+        catalogConfig(hadoopConf),
         namespace == null || namespace.isEmpty() ? null : namespace.split("\\."),
-        formatVersion(tableConfig, hadoopConf));
+        formatVersion(tableConfig));
   }
 
-  private static int formatVersion(Properties tableConfig, Configuration hadoopConf) {
-    String version = tableConfig.getProperty(FORMAT_VERSION);
-    if (version == null && hadoopConf != null) {
-      version = hadoopConf.get(IcebergTableManager.ICEBERG_FORMAT_VERSION);
+  /**
+   * Hudi copies every write option under {@code hoodie.table.format.} into {@code
+   * hoodie.properties} when it creates the table. A catalog setting passed that way would be kept
+   * with the table yet never read, and the table would be written without its catalog, so it is
+   * refused.
+   */
+  private static void requireNoJobSettings(Properties tableConfig) {
+    for (String key : tableConfig.stringPropertyNames()) {
+      if (!key.startsWith(PREFIX) || key.equals(FORMAT_VERSION)) {
+        continue;
+      }
+      String setting = key.substring(PREFIX.length());
+      String instead;
+      if (setting.startsWith("catalog.") || setting.equals("namespace")) {
+        String hadoopKey = "xtable.iceberg." + setting;
+        instead =
+            String.format(
+                "set %s in the Hadoop configuration instead (spark.hadoop.%s in Spark)",
+                hadoopKey, hadoopKey);
+      } else {
+        instead = "it has no effect";
+      }
+      throw new IllegalArgumentException(
+          String.format(
+              "%s is set in hoodie.properties of table %s, but the Iceberg table format keeps only"
+                  + " %s there: %s. Remove it from the write options; a table created with it has"
+                  + " to have it removed from hoodie.properties",
+              key,
+              tableConfig.getProperty(HoodieTableConfig.NAME.key(), ""),
+              FORMAT_VERSION,
+              instead));
     }
+  }
+
+  private static int formatVersion(Properties tableConfig) {
+    String version = tableConfig.getProperty(FORMAT_VERSION);
     if (version == null) {
       return DEFAULT_FORMAT_VERSION;
     }
@@ -120,23 +149,7 @@ public class IcebergFormatConfig {
     return Integer.parseInt(trimmed);
   }
 
-  private static IcebergCatalogConfig catalogConfig(
-      Properties tableConfig, Configuration hadoopConf) {
-    String name = tableConfig.getProperty(CATALOG_NAME);
-    String impl = tableConfig.getProperty(CATALOG_IMPL);
-    if (name != null || impl != null) {
-      if (impl == null) {
-        throw new IllegalArgumentException(
-            String.format("%s is set to %s but %s is not set", CATALOG_NAME, name, CATALOG_IMPL));
-      }
-      Map<String, String> options = new HashMap<>();
-      for (String key : tableConfig.stringPropertyNames()) {
-        if (key.startsWith(CATALOG_OPTION_PREFIX)) {
-          options.put(key.substring(CATALOG_OPTION_PREFIX.length()), tableConfig.getProperty(key));
-        }
-      }
-      return catalogConfig(name, impl, options);
-    }
+  private static IcebergCatalogConfig catalogConfig(Configuration hadoopConf) {
     if (hadoopConf == null || hadoopConf.get(HADOOP_CATALOG_IMPL) == null) {
       return null;
     }

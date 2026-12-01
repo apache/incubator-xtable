@@ -146,8 +146,13 @@ final class IcebergTableAssertions {
   }
 
   static HoodieTimeline reconstructedTimeline(String basePath) {
+    return reconstructedTimeline(basePath, new Configuration());
+  }
+
+  /** @param hadoopConf the reader's job settings, such as the Iceberg catalog */
+  static HoodieTimeline reconstructedTimeline(String basePath, Configuration hadoopConf) {
     return HoodieTableMetaClient.builder()
-        .setConf(getStorageConf(new Configuration()))
+        .setConf(getStorageConf(hadoopConf))
         .setBasePath(basePath)
         .setLoadActiveTimelineOnLoad(true)
         .build()

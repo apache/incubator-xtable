@@ -21,7 +21,6 @@ package org.apache.xtable;
 import static org.apache.xtable.IcebergTableAssertions.assertIcebergReferencesExactly;
 import static org.apache.xtable.IcebergTableAssertions.assertNothingPending;
 import static org.apache.xtable.IcebergTableAssertions.completedCommitTimes;
-import static org.apache.xtable.IcebergTableAssertions.createWithTableConfig;
 import static org.apache.xtable.IcebergTableAssertions.icebergTableExists;
 import static org.apache.xtable.IcebergTableAssertions.reconstructedTimeline;
 import static org.apache.xtable.MergeOnReadAssertions.deletedKeysByBaseFileInHudi;
@@ -77,9 +76,9 @@ import org.apache.xtable.iceberg.IcebergTableManager;
 import org.apache.xtable.timeline.IcebergSnapshotInstants;
 
 /**
- * A table whose settings name an Iceberg catalog and namespace is created in and published through
- * that catalog, with its location at the Hudi base path, by every hook and by the reconstructed
- * timeline.
+ * A table written by a job whose Hadoop configuration names an Iceberg catalog and namespace is
+ * created in and published through that catalog, with its location at the Hudi base path, by every
+ * hook and by the reconstructed timeline.
  */
 class ITIcebergCatalogTable {
   @TempDir public static Path tempDir;
@@ -117,11 +116,7 @@ class ITIcebergCatalogTable {
   @BeforeEach
   void createCatalogNamespace() {
     String catalogName = "catalog_" + UUID.randomUUID().toString().replace('-', '_');
-    settings.setProperty(IcebergFormatConfig.CATALOG_NAME, catalogName);
-    settings.setProperty(
-        IcebergFormatConfig.CATALOG_IMPL, RegisteringInMemoryCatalog.class.getName());
-    settings.setProperty(IcebergFormatConfig.CATALOG_OPTION_PREFIX + "test-option", "value");
-    settings.setProperty(IcebergFormatConfig.NAMESPACE, "db.hudi");
+    setCatalog(settings, catalogName, "test-option", "value");
 
     // Load the catalog the way the format will, then create the namespace in it, as the database
     // of a real catalog exists before tables are written into it.
@@ -139,7 +134,7 @@ class ITIcebergCatalogTable {
 
   @Test
   void publishesInsertUpsertRollbackCleanAndArchivalThroughTheCatalog() {
-    try (TestJavaHudiTable table = createWithTableConfig(tableName, tempDir, settings)) {
+    try (TestJavaHudiTable table = create(tableName, tempDir)) {
       String basePath = table.getBasePath();
       String hudiBasePath = table.getMetaClient().getBasePath().toUri().getPath();
 
@@ -189,17 +184,26 @@ class ITIcebergCatalogTable {
       assertMatchesHudi(table, archived, rolledBackCommits);
       assertEquals(hudiBasePath, new StoragePath(archived.location()).toUri().getPath());
 
+      Configuration jobConf = jobConf(table);
       assertEquals(
           completedCommitTimes(table.getMetaClient().reloadActiveTimeline()),
-          completedCommitTimes(reconstructedTimeline(basePath)),
-          "a reader that loads the table from its path must find the catalog table");
-      assertNothingPending(reconstructedTimeline(basePath));
+          completedCommitTimes(reconstructedTimeline(basePath, jobConf)),
+          "a reader with the job's catalog settings must find the catalog table");
+      assertNothingPending(reconstructedTimeline(basePath, jobConf));
+
+      // A reader without the catalog settings looks for the Iceberg table at the base path, and
+      // has to refuse the table rather than take its commits for pending ones.
+      Exception withoutCatalog =
+          assertThrows(Exception.class, () -> reconstructedTimeline(basePath));
+      assertTrue(
+          rootCause(withoutCatalog).getMessage().contains("but no Iceberg table at"),
+          rootCause(withoutCatalog).getMessage());
     }
   }
 
   @Test
   void rollbackOfTheOnlyCommitDescribesTheTableFromTheCatalog() {
-    try (TestJavaHudiTable table = createWithTableConfig(tableName, tempDir, settings)) {
+    try (TestJavaHudiTable table = create(tableName, tempDir)) {
       String commit1 = table.startCommit();
       table.insertRecordsWithCommitAlreadyStarted(table.generateRecords(20), commit1, true);
       Types.StructType schemaBeforeRollback = catalog.loadTable(identifier).schema().asStruct();
@@ -210,7 +214,7 @@ class ITIcebergCatalogTable {
       assertEquals(schemaBeforeRollback, rolledBack.schema().asStruct());
       assertIcebergReferencesExactly(rolledBack, Collections.emptyList());
       assertMatchesHudi(table, rolledBack, Collections.singleton(commit1));
-      assertNothingPending(reconstructedTimeline(table.getBasePath()));
+      assertNothingPending(reconstructedTimeline(table.getBasePath(), jobConf(table)));
     }
   }
 
@@ -230,13 +234,11 @@ class ITIcebergCatalogTable {
         RegisteringInMemoryCatalog.LOADED.get(catalogName);
     reportingCatalog.createNamespace(namespace);
     Properties properties = MergeOnReadAssertions.deletionVectorTable(9);
-    properties.setProperty(IcebergFormatConfig.CATALOG_NAME, catalogName);
-    properties.setProperty(
-        IcebergFormatConfig.CATALOG_IMPL, RegisteringInMemoryCatalog.class.getName());
-    properties.setProperty(
-        IcebergFormatConfig.CATALOG_OPTION_PREFIX + CatalogProperties.METRICS_REPORTER_IMPL,
+    setCatalog(
+        properties,
+        catalogName,
+        CatalogProperties.METRICS_REPORTER_IMPL,
         RecordingScans.class.getName());
-    properties.setProperty(IcebergFormatConfig.NAMESPACE, "db.hudi");
 
     try (TestJavaHudiTable table =
         TestJavaHudiTable.forStandardSchema(
@@ -284,7 +286,7 @@ class ITIcebergCatalogTable {
 
   @Test
   void secondHudiTableOfTheSameNameIsRefusedTheFirstTablesIcebergTable() throws IOException {
-    try (TestJavaHudiTable first = createWithTableConfig(tableName, tempDir, settings)) {
+    try (TestJavaHudiTable first = create(tableName, tempDir)) {
       first.insertRecords(20, true);
       List<String> firstFiles = first.getAllLatestBaseFilePaths();
       // The catalog names the first table's Iceberg table, so the second table must neither
@@ -294,14 +296,43 @@ class ITIcebergCatalogTable {
       assertThrows(
           Exception.class,
           () -> {
-            try (TestJavaHudiTable second =
-                createWithTableConfig(tableName, secondDirectory, settings)) {
+            try (TestJavaHudiTable second = create(tableName, secondDirectory)) {
               second.insertRecords(10, true);
             }
           });
       assertIcebergReferencesExactly(catalog.loadTable(identifier), firstFiles);
       assertMatchesHudi(first, catalog.loadTable(identifier), Collections.emptySet());
     }
+  }
+
+  /** The job settings that name the catalog and namespace, as the test table reads them. */
+  private static void setCatalog(
+      Properties properties, String catalogName, String optionKey, String optionValue) {
+    String prefix = TestJavaHudiTable.HADOOP_PREFIX;
+    properties.setProperty(prefix + IcebergFormatConfig.HADOOP_CATALOG_NAME, catalogName);
+    properties.setProperty(
+        prefix + IcebergFormatConfig.HADOOP_CATALOG_IMPL,
+        RegisteringInMemoryCatalog.class.getName());
+    properties.setProperty(
+        prefix + IcebergFormatConfig.HADOOP_CATALOG_OPTION_PREFIX + optionKey, optionValue);
+    properties.setProperty(prefix + IcebergFormatConfig.HADOOP_NAMESPACE, "db.hudi");
+  }
+
+  private TestJavaHudiTable create(String name, Path directory) {
+    return TestJavaHudiTable.forStandardSchema(
+        name, directory, null, HoodieTableType.COPY_ON_WRITE, settings);
+  }
+
+  private static Configuration jobConf(TestJavaHudiTable table) {
+    return (Configuration) table.getMetaClient().getStorageConf().unwrap();
+  }
+
+  private static Throwable rootCause(Throwable error) {
+    Throwable cause = error;
+    while (cause.getCause() != null && cause.getCause() != cause) {
+      cause = cause.getCause();
+    }
+    return cause;
   }
 
   /**
