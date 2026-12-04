@@ -74,11 +74,13 @@ public class DeltaDataFileUpdatesExtractor {
             .map(AddFile::remove)
             .collect(
                 Collectors.toMap(
-                    file -> DeltaActionsConverter.getFullPathToFile(snapshot, file.path()),
+                    file ->
+                        DeltaPathUtils.fileIdentity(
+                            DeltaActionsConverter.getFullPathToFile(snapshot, file.path())),
                     file -> file));
 
     FilesDiff<InternalFile, Action> diff =
-        InternalFilesDiff.findNewAndRemovedFiles(partitionedDataFiles, previousFiles);
+        DeltaPathUtils.diffSnapshotFiles(partitionedDataFiles, previousFiles);
 
     return applyDiff(
         diff.getFilesAdded(), diff.getFilesRemoved(), tableSchema, deltaLog.dataPath().toString());

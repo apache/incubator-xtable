@@ -20,11 +20,20 @@ package org.apache.xtable.delta;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import org.apache.xtable.model.storage.FilesDiff;
+import org.apache.xtable.model.storage.InternalDataFile;
+import org.apache.xtable.model.storage.InternalFile;
+import org.apache.xtable.model.storage.PartitionFileGroup;
 
 class TestDeltaPathUtils {
 
@@ -89,5 +98,36 @@ class TestDeltaPathUtils {
   @MethodSource("deltaLogPathCases")
   void getPathForDeltaLog(String tableBasePath, String dataFilePath, String expected) {
     assertEquals(expected, DeltaPathUtils.getPathForDeltaLog(tableBasePath, dataFilePath));
+  }
+
+  private static Stream<Arguments> s3PathSchemes() {
+    return Stream.of(Arguments.of("s3", "s3a"), Arguments.of("s3a", "s3"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("s3PathSchemes")
+  void snapshotDiffRetainsTheSameS3ObjectAcrossSchemes(String deltaScheme, String sourceScheme) {
+    String base = deltaScheme + "://bucket/table";
+    String retained = "data/retained.parquet";
+    String removed = "data/removed.parquet";
+    Map<String, String> previousFiles = new HashMap<>();
+    previousFiles.put(
+        DeltaPathUtils.fileIdentity(DeltaPathUtils.getFullPathToFile(base, retained)), retained);
+    previousFiles.put(
+        DeltaPathUtils.fileIdentity(DeltaPathUtils.getFullPathToFile(base, removed)), removed);
+
+    InternalDataFile retainedFile =
+        InternalDataFile.builder().physicalPath(sourceScheme + "://bucket/table/" + retained).build();
+    InternalDataFile addedFile =
+        InternalDataFile.builder()
+            .physicalPath(sourceScheme + "://other-bucket/table/" + retained)
+            .build();
+    PartitionFileGroup group =
+        PartitionFileGroup.builder().files(Arrays.asList(retainedFile, addedFile)).build();
+    FilesDiff<InternalFile, String> diff =
+        DeltaPathUtils.diffSnapshotFiles(Collections.singletonList(group), previousFiles);
+
+    assertEquals(Collections.singleton(addedFile), diff.getFilesAdded());
+    assertEquals(Collections.singleton(removed), diff.getFilesRemoved());
   }
 }
