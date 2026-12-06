@@ -38,12 +38,16 @@ import lombok.Getter;
 import lombok.SneakyThrows;
 
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
+import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.FileUtil;
 
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.OverwriteFiles;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
@@ -418,6 +422,36 @@ public class TestIcebergTable implements GenericTable<Record, String> {
         Long.parseLong(currentSnapshot.summary().getOrDefault(TOTAL_RECORDS_PROP, "0"));
     assertTrue(totalRecords > 0, "Total records is expected to be greater than 0");
     return totalRecords;
+  }
+
+  /**
+   * Lays the table out the way a metastore catalog such as AWS Glue or Hive keeps an Iceberg table.
+   * The current metadata file is named by sequence number and UUID, and the version hint and the
+   * version numbered metadata files are removed, so the table can only be loaded from the metadata
+   * file a catalog points to. Call it after the last write to the table.
+   *
+   * @param table a table written with {@code HadoopTables} or {@code HadoopCatalog}
+   * @param hadoopConf the Hadoop configuration to reach the table's files with
+   * @return the location of the current metadata file
+   */
+  @SneakyThrows
+  public static String moveToMetastoreCatalogLayout(Table table, Configuration hadoopConf) {
+    org.apache.hadoop.fs.Path currentMetadata =
+        new org.apache.hadoop.fs.Path(
+            ((HasTableOperations) table).operations().current().metadataFileLocation());
+    org.apache.hadoop.fs.Path metadataDir = currentMetadata.getParent();
+    org.apache.hadoop.fs.Path metastoreMetadata =
+        new org.apache.hadoop.fs.Path(
+            metadataDir, String.format("00001-%s.metadata.json", UUID.randomUUID()));
+    FileSystem fs = metadataDir.getFileSystem(hadoopConf);
+    FileUtil.copy(fs, currentMetadata, fs, metastoreMetadata, false, hadoopConf);
+    for (FileStatus file : fs.listStatus(metadataDir)) {
+      String name = file.getPath().getName();
+      if (name.equals("version-hint.text") || name.matches("v\\d+\\.metadata\\.json")) {
+        fs.delete(file.getPath(), false);
+      }
+    }
+    return metastoreMetadata.toString();
   }
 
   public void expireSnapshotsOlderThan(Instant instant) {

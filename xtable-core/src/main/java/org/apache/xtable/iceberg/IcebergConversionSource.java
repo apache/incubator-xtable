@@ -18,12 +18,15 @@
  
 package org.apache.xtable.iceberg;
 
+import static org.apache.iceberg.BaseMetastoreTableOperations.METADATA_LOCATION_PROP;
+
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
@@ -46,6 +49,7 @@ import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.StaticTableOperations;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.TableScan;
@@ -100,17 +104,32 @@ public class IcebergConversionSource implements ConversionSource<Snapshot> {
       IcebergDataFileExtractor.builder().build();
 
   private Table initSourceTable() {
+    IcebergCatalogConfig catalogConfig =
+        (IcebergCatalogConfig) sourceTableConfig.getCatalogConfig();
+    String tableName = sourceTableConfig.getName();
+    String metadataLocation = getCatalogMetadataLocation();
+    if (catalogConfig == null && metadataLocation != null) {
+      // A metastore catalog such as AWS Glue or Hive keeps no version hint next to the table, so
+      // the table is loaded from the metadata file the catalog points to, as the catalog would.
+      log.info("Loading Iceberg table {} from metadata file {}", tableName, metadataLocation);
+      return new BaseTable(new StaticTableOperations(metadataLocation, getTableOps()), tableName);
+    }
     IcebergTableManager tableManager = IcebergTableManager.of(hadoopConf);
     String[] namespace = sourceTableConfig.getNamespace();
-    String tableName = sourceTableConfig.getName();
     TableIdentifier tableIdentifier =
         namespace == null
             ? TableIdentifier.of(tableName)
             : TableIdentifier.of(Namespace.of(namespace), tableName);
-    return tableManager.getTable(
-        (IcebergCatalogConfig) sourceTableConfig.getCatalogConfig(),
-        tableIdentifier,
-        sourceTableConfig.getBasePath());
+    return tableManager.getTable(catalogConfig, tableIdentifier, sourceTableConfig.getBasePath());
+  }
+
+  /**
+   * Returns the current metadata file of a table read from a metastore catalog, which the catalog
+   * conversion sources pass on with the catalog's table parameters, or null if there is none.
+   */
+  private String getCatalogMetadataLocation() {
+    Properties properties = sourceTableConfig.getAdditionalProperties();
+    return properties == null ? null : properties.getProperty(METADATA_LOCATION_PROP);
   }
 
   private FileIO initTableOps() {
