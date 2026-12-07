@@ -19,6 +19,7 @@
 package org.apache.xtable.delta;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -100,8 +102,30 @@ class TestDeltaPathUtils {
     assertEquals(expected, DeltaPathUtils.getPathForDeltaLog(tableBasePath, dataFilePath));
   }
 
+  private static Stream<Arguments> fileIdentityCases() {
+    return Stream.of(
+        Arguments.of("s3://bucket/table/a.parquet", "s3a://bucket/table/a.parquet"),
+        Arguments.of("s3n://bucket/table/a.parquet", "s3a://bucket/table/a.parquet"),
+        Arguments.of("file:/tmp/table/a.parquet", "file:///tmp/table/a.parquet"),
+        Arguments.of("data/a.parquet", "data/a.parquet"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("fileIdentityCases")
+  void fileIdentityIgnoresScheme(String path, String alias) {
+    assertEquals(DeltaPathUtils.fileIdentity(path), DeltaPathUtils.fileIdentity(alias));
+  }
+
+  @Test
+  void fileIdentityKeepsBucketsApart() {
+    assertNotEquals(
+        DeltaPathUtils.fileIdentity("s3://bucket/table/a.parquet"),
+        DeltaPathUtils.fileIdentity("s3a://other-bucket/table/a.parquet"));
+  }
+
   private static Stream<Arguments> s3PathSchemes() {
-    return Stream.of(Arguments.of("s3", "s3a"), Arguments.of("s3a", "s3"));
+    return Stream.of(
+        Arguments.of("s3", "s3a"), Arguments.of("s3a", "s3"), Arguments.of("s3n", "s3a"));
   }
 
   @ParameterizedTest
@@ -117,7 +141,9 @@ class TestDeltaPathUtils {
         DeltaPathUtils.fileIdentity(DeltaPathUtils.getFullPathToFile(base, removed)), removed);
 
     InternalDataFile retainedFile =
-        InternalDataFile.builder().physicalPath(sourceScheme + "://bucket/table/" + retained).build();
+        InternalDataFile.builder()
+            .physicalPath(sourceScheme + "://bucket/table/" + retained)
+            .build();
     InternalDataFile addedFile =
         InternalDataFile.builder()
             .physicalPath(sourceScheme + "://other-bucket/table/" + retained)
@@ -125,7 +151,8 @@ class TestDeltaPathUtils {
     PartitionFileGroup group =
         PartitionFileGroup.builder().files(Arrays.asList(retainedFile, addedFile)).build();
     FilesDiff<InternalFile, String> diff =
-        DeltaPathUtils.diffSnapshotFiles(Collections.singletonList(group), previousFiles);
+        FilesDiff.findNewAndRemovedFiles(
+            Collections.singletonList(group), previousFiles, DeltaPathUtils::fileIdentity);
 
     assertEquals(Collections.singleton(addedFile), diff.getFilesAdded());
     assertEquals(Collections.singleton(removed), diff.getFilesRemoved());

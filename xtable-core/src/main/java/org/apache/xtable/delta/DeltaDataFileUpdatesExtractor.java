@@ -80,7 +80,8 @@ public class DeltaDataFileUpdatesExtractor {
                     file -> file));
 
     FilesDiff<InternalFile, Action> diff =
-        DeltaPathUtils.diffSnapshotFiles(partitionedDataFiles, previousFiles);
+        FilesDiff.findNewAndRemovedFiles(
+            partitionedDataFiles, previousFiles, DeltaPathUtils::fileIdentity);
 
     return applyDiff(
         diff.getFilesAdded(), diff.getFilesRemoved(), tableSchema, deltaLog.dataPath().toString());
