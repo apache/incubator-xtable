@@ -18,9 +18,11 @@
  
 package org.apache.xtable.iceberg;
 
+import static org.apache.iceberg.BaseMetastoreTableOperations.METADATA_LOCATION_PROP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -35,9 +37,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -69,6 +73,7 @@ import org.apache.iceberg.TableScan;
 import org.apache.iceberg.Transaction;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
@@ -76,6 +81,7 @@ import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 
+import org.apache.xtable.TestIcebergTable;
 import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.model.CommitsBacklog;
 import org.apache.xtable.model.InstantsForIncrementalSync;
@@ -463,6 +469,79 @@ class TestIcebergConversionSource {
     // even though 3a, 3b belong to same transaction, one of the two can be expired
     // catalogSales.expireSnapshots().expireSnapshotId(snapshot3a.snapshotId()).commit();
     // validatePendingCommits(catalogSales, snapshot1, snapshot2, snapshot3b, snapshot4);
+  }
+
+  @Test
+  void testTableInMetastoreCatalogLoadsFromCatalogMetadataLocation(@TempDir Path workingDir) {
+    TestIcebergTable table =
+        TestIcebergTable.forStandardSchemaAndPartitioning(
+            "metastore_table", "level", workingDir, hadoopConf);
+    table.insertRows(10);
+    Snapshot firstSnapshot = table.getLatestSnapshot();
+    table.insertRows(10);
+    Snapshot secondSnapshot = table.getLatestSnapshot();
+    int dataFileCount = table.getAllActiveFiles().size();
+    String tableLocation = table.getIcebergTable().location();
+    String metadataLocation =
+        TestIcebergTable.moveToMetastoreCatalogLayout(table.getIcebergTable(), hadoopConf);
+
+    // Without the catalog's metadata location the table cannot be found, since a metastore catalog
+    // keeps no version hint.
+    SourceTable tableWithoutMetadataLocation =
+        SourceTable.builder()
+            .name("metastore_table")
+            .basePath(tableLocation)
+            .formatName(TableFormat.ICEBERG)
+            .build();
+    assertThrows(
+        NoSuchTableException.class,
+        () -> getIcebergConversionSource(tableWithoutMetadataLocation).getCurrentSnapshot());
+
+    // The catalog conversion sources pass on the catalog's table parameters, which hold it.
+    Properties catalogParameters = new Properties();
+    catalogParameters.put("table_type", "ICEBERG");
+    catalogParameters.put(METADATA_LOCATION_PROP, metadataLocation);
+    IcebergConversionSource conversionSource =
+        getIcebergConversionSource(
+            SourceTable.builder()
+                .name("metastore_table")
+                .basePath(tableLocation)
+                .formatName(TableFormat.ICEBERG)
+                .additionalProperties(catalogParameters)
+                .build());
+
+    InternalSnapshot internalSnapshot = conversionSource.getCurrentSnapshot();
+    assertEquals(String.valueOf(secondSnapshot.snapshotId()), internalSnapshot.getVersion());
+    assertEquals(
+        dataFileCount,
+        internalSnapshot.getPartitionedDataFiles().stream()
+            .mapToInt(group -> group.getDataFiles().size())
+            .sum());
+
+    CommitsBacklog<Snapshot> commitsBacklog =
+        conversionSource.getCommitsBacklog(
+            InstantsForIncrementalSync.builder()
+                .lastSyncInstant(Instant.ofEpochMilli(firstSnapshot.timestampMillis()))
+                .build());
+    assertEquals(
+        Collections.singletonList(secondSnapshot.snapshotId()),
+        commitsBacklog.getCommitsToProcess().stream()
+            .map(Snapshot::snapshotId)
+            .collect(Collectors.toList()));
+    TableChange tableChange =
+        conversionSource.getTableChangeForCommit(commitsBacklog.getCommitsToProcess().get(0));
+    assertEquals(
+        StreamSupport.stream(
+                secondSnapshot.addedDataFiles(table.getIcebergTable().io()).spliterator(), false)
+            .count(),
+        tableChange.getFilesDiff().getFilesAdded().size());
+  }
+
+  private IcebergConversionSource getIcebergConversionSource(SourceTable sourceTable) {
+    return IcebergConversionSource.builder()
+        .hadoopConf(hadoopConf)
+        .sourceTableConfig(sourceTable)
+        .build();
   }
 
   private void validatePendingCommits(Table table, Snapshot lastSync, Snapshot... snapshots) {
