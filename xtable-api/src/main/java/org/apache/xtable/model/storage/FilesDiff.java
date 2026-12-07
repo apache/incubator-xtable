@@ -98,10 +98,31 @@ public class FilesDiff<L, P> {
    */
   public static <P> FilesDiff<InternalFile, P> findNewAndRemovedFiles(
       List<PartitionFileGroup> latestFileGroups, Map<String, P> previousFiles) {
+    return findNewAndRemovedFiles(latestFileGroups, previousFiles, Function.identity());
+  }
+
+  /**
+   * Same as {@link #findNewAndRemovedFiles(List, Map)}, but compares files by their normalized
+   * paths, so that two paths that name the same file (for example s3:// and s3a://) match.
+   *
+   * @param latestFileGroups a list of file groups representing the latest snapshot of a table
+   * @param previousFiles a map of normalized file path and file object representing files in a
+   *     previously synced snapshot of a table. The keys must be normalized with {@code
+   *     pathNormalizer}.
+   * @param pathNormalizer normalizes the physical path of each file in the latest snapshot
+   * @param <P> the type of the previous files
+   * @return the diff of the files
+   */
+  public static <P> FilesDiff<InternalFile, P> findNewAndRemovedFiles(
+      List<PartitionFileGroup> latestFileGroups,
+      Map<String, P> previousFiles,
+      Function<String, String> pathNormalizer) {
     Map<String, InternalFile> latestFiles =
         latestFileGroups.stream()
             .flatMap(group -> group.getFiles().stream())
-            .collect(Collectors.toMap(InternalFile::getPhysicalPath, Function.identity()));
+            .collect(
+                Collectors.toMap(
+                    file -> pathNormalizer.apply(file.getPhysicalPath()), Function.identity()));
     return findNewAndRemovedFiles(latestFiles, previousFiles);
   }
 }
