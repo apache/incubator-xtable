@@ -245,8 +245,10 @@ public class IcebergConversionSource implements ConversionSource<Snapshot> {
     PartitionSpec partitionSpec = iceTable.spec();
     InternalTable irTable = getTable(snapshot);
 
-    // Only the delete manifests written by this snapshot are read, so commits that add no delete
-    // files cost nothing extra.
+    // isIncrementalSyncSafeFrom sends a backlog with such a commit to a snapshot sync, so this only
+    // fails for callers that skip that check. Only the delete manifests written by this snapshot
+    // are read, and the snapshot caches them, so commits that add no delete files cost nothing
+    // extra.
     Iterator<DeleteFile> addedDeleteFiles = snapshot.addedDeleteFiles(fileIO).iterator();
     if (addedDeleteFiles.hasNext()) {
       DeleteFile deleteFile = addedDeleteFiles.next();
@@ -314,14 +316,26 @@ public class IcebergConversionSource implements ConversionSource<Snapshot> {
    * Following checks are to be performed:
    * 1. Check if snapshot at or before the provided instant exists.
    * 2. Check if expiring of snapshots has impacted the provided instant.
+   * 3. Check if a commit after the provided instant adds delete files. An incremental sync would
+   *    fail on that commit for as long as the snapshot is kept, even after the deletes have been
+   *    applied to the data files, while a snapshot sync fails only if delete files still apply to
+   *    the current snapshot.
    */
   @Override
   public boolean isIncrementalSyncSafeFrom(Instant instant) {
     long timeInMillis = instant.toEpochMilli();
     Table iceTable = getSourceTable();
+    FileIO fileIO = getTableOps();
+    boolean checkDeleteFiles = !getSourceConfig().isAllowUnsupportedDeleteFiles();
     Snapshot currentSnapshot = iceTable.currentSnapshot();
 
     while (currentSnapshot != null && currentSnapshot.timestampMillis() > timeInMillis) {
+      if (checkDeleteFiles && currentSnapshot.addedDeleteFiles(fileIO).iterator().hasNext()) {
+        log.info(
+            "Snapshot {} adds delete files, so the sync must start from a snapshot sync.",
+            currentSnapshot.snapshotId());
+        return false;
+      }
       Long parentSnapshotId = currentSnapshot.parentId();
       if (parentSnapshotId == null) {
         // no more snapshots in the chain and did not find targetSnapshot

@@ -1158,14 +1158,17 @@ public class ITConversionController {
           NotSupportedException.class,
           () -> conversionController.sync(conversionConfig, conversionSourceProvider));
 
-      // Once the deletes are applied to the data files, a full sync brings the targets back in
-      // line with the source.
+      // Once the deletes are applied to the data files, the next sync brings the targets back in
+      // line with the source. The commit that added the delete files is still in the backlog of an
+      // incremental sync, so the sync falls back to a snapshot sync.
       table.rewriteDataFilesWithDeletesApplied();
-      ConversionConfig fullSyncConfig =
-          getTableSyncConfig(
-              ICEBERG, SyncMode.FULL, tableName, table, targetTableFormats, null, null);
-      conversionController.sync(fullSyncConfig, conversionSourceProvider);
+      conversionController.sync(conversionConfig, conversionSourceProvider);
       checkDatasetEquivalence(ICEBERG, table, targetTableFormats, 40);
+
+      // Later commits are synced incrementally again.
+      table.insertRows(10);
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+      checkDatasetEquivalence(ICEBERG, table, targetTableFormats, 50);
     }
   }
 

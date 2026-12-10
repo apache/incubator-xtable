@@ -19,11 +19,13 @@
 package org.apache.xtable.iceberg;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
@@ -44,6 +46,7 @@ import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotUpdate;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.data.GenericRecord;
@@ -163,6 +166,35 @@ class TestIcebergConversionSourceDeleteFiles {
             .size());
   }
 
+  @ParameterizedTest
+  @EnumSource(DeleteKind.class)
+  void incrementalSyncIsNotSafeAcrossACommitThatAddsDeleteFiles(DeleteKind kind)
+      throws IOException {
+    Table table = createTable(kind.formatVersion);
+    DataFile firstFile = writeDataFile(table, 1, 2, 3);
+    Snapshot appendSnapshot =
+        commitAndWaitForNextMilli(table, table.newAppend().appendFile(firstFile));
+    Snapshot deleteSnapshot =
+        commitAndWaitForNextMilli(
+            table, table.newRowDelta().addDeletes(deleteFile(table, kind, firstFile)));
+    commitAndWaitForNextMilli(table, table.newAppend().appendFile(writeDataFile(table, 4, 5)));
+
+    IcebergConversionSource conversionSource = getConversionSource(table);
+    assertFalse(
+        conversionSource.isIncrementalSyncSafeFrom(
+            Instant.ofEpochMilli(appendSnapshot.timestampMillis())));
+    // Commits after the one that adds the delete files can still be synced incrementally.
+    assertTrue(
+        conversionSource.isIncrementalSyncSafeFrom(
+            Instant.ofEpochMilli(deleteSnapshot.timestampMillis())));
+
+    Properties properties = new Properties();
+    properties.setProperty(IcebergConversionSourceConfig.ALLOW_UNSUPPORTED_DELETE_FILES, "true");
+    assertTrue(
+        getConversionSource(table, properties)
+            .isIncrementalSyncSafeFrom(Instant.ofEpochMilli(appendSnapshot.timestampMillis())));
+  }
+
   @Test
   void incrementalSyncFailsWhenACommitAddsDataAndDeleteFilesTogether() throws IOException {
     // Upserts from engines such as Flink add the new rows and the equality deletes in one commit.
@@ -185,12 +217,14 @@ class TestIcebergConversionSourceDeleteFiles {
   void deleteFilesThatNoLongerApplyDoNotFailTheSync() throws IOException {
     Table table = createTable(2);
     DataFile originalFile = writeDataFile(table, 1, 2, 3);
-    table.newAppend().appendFile(originalFile).commit();
-    table
-        .newRowDelta()
-        .addDeletes(deleteFile(table, DeleteKind.POSITION_DELETE, originalFile))
-        .commit();
-    Snapshot deleteSnapshot = table.currentSnapshot();
+    Snapshot appendSnapshot =
+        commitAndWaitForNextMilli(table, table.newAppend().appendFile(originalFile));
+    Snapshot deleteSnapshot =
+        commitAndWaitForNextMilli(
+            table,
+            table
+                .newRowDelta()
+                .addDeletes(deleteFile(table, DeleteKind.POSITION_DELETE, originalFile)));
     // Rewrite the data file with the delete applied, as compaction does. The delete file stays in
     // the table metadata but no longer applies, because the new data file has a higher sequence
     // number.
@@ -205,6 +239,11 @@ class TestIcebergConversionSourceDeleteFiles {
     assertEquals("1", rewriteSnapshot.summary().get("total-delete-files"));
 
     IcebergConversionSource conversionSource = getConversionSource(table);
+    // The commit that added the delete file is still in the backlog of a target synced before it,
+    // so the sync starts from a snapshot sync, which no longer finds deletes to apply.
+    assertFalse(
+        conversionSource.isIncrementalSyncSafeFrom(
+            Instant.ofEpochMilli(appendSnapshot.timestampMillis())));
     InternalSnapshot internalSnapshot = conversionSource.getCurrentSnapshot();
     assertEquals(
         Collections.singletonList(fileName(rewrittenFile.location())),
@@ -241,6 +280,19 @@ class TestIcebergConversionSourceDeleteFiles {
             PartitionSpec.unpartitioned(),
             Collections.singletonMap(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)),
             tempDir.resolve("table").toString());
+  }
+
+  /**
+   * Commits the update and waits until the clock has moved past the new snapshot, so that the next
+   * commit gets a later timestamp and an instant can separate the two.
+   */
+  private static Snapshot commitAndWaitForNextMilli(Table table, SnapshotUpdate<?> update) {
+    update.commit();
+    Snapshot snapshot = table.currentSnapshot();
+    while (System.currentTimeMillis() <= snapshot.timestampMillis()) {
+      Thread.yield();
+    }
+    return snapshot;
   }
 
   private IcebergConversionSource getConversionSource(Table table) {
