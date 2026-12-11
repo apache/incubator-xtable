@@ -244,6 +244,11 @@ class TestIcebergConversionSourceDeleteFiles {
     assertFalse(
         conversionSource.isIncrementalSyncSafeFrom(
             Instant.ofEpochMilli(appendSnapshot.timestampMillis())));
+    // A target synced past that commit, as an earlier release did without failing, syncs the
+    // rewrite incrementally, which replaces the data file that still had deleted rows.
+    assertTrue(
+        conversionSource.isIncrementalSyncSafeFrom(
+            Instant.ofEpochMilli(deleteSnapshot.timestampMillis())));
     InternalSnapshot internalSnapshot = conversionSource.getCurrentSnapshot();
     assertEquals(
         Collections.singletonList(fileName(rewrittenFile.location())),

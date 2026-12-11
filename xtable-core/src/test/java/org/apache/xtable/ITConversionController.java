@@ -1162,12 +1162,18 @@ public class ITConversionController {
       // line with the source. The commit that added the delete files is still in the backlog of an
       // incremental sync, so the sync falls back to a snapshot sync.
       table.rewriteDataFilesWithDeletesApplied();
-      conversionController.sync(conversionConfig, conversionSourceProvider);
+      Map<String, SyncResult> resultsAfterRewrite =
+          conversionController.sync(conversionConfig, conversionSourceProvider);
+      targetTableFormats.forEach(
+          format -> assertEquals(SyncMode.FULL, resultsAfterRewrite.get(format).getMode(), format));
       checkDatasetEquivalence(ICEBERG, table, targetTableFormats, 40);
 
       // Later commits are synced incrementally again.
       table.insertRows(10);
-      conversionController.sync(conversionConfig, conversionSourceProvider);
+      Map<String, SyncResult> resultsAfterAppend =
+          conversionController.sync(conversionConfig, conversionSourceProvider);
+      targetTableFormats.forEach(
+          format -> assertEquals(syncMode, resultsAfterAppend.get(format).getMode(), format));
       checkDatasetEquivalence(ICEBERG, table, targetTableFormats, 50);
     }
   }
