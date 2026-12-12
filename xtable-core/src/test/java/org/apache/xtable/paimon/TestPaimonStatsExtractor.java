@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import lombok.extern.log4j.Log4j2;
@@ -43,8 +44,16 @@ import org.apache.paimon.types.DataTypes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import org.apache.iceberg.Metrics;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.apache.xtable.GenericTable;
 import org.apache.xtable.TestPaimonTable;
+import org.apache.xtable.delta.DeltaStatsUtils;
+import org.apache.xtable.iceberg.IcebergColumnStatsConverter;
+import org.apache.xtable.iceberg.IcebergSchemaExtractor;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.stat.ColumnStat;
 import org.apache.xtable.model.stat.Range;
@@ -218,7 +227,7 @@ public class TestPaimonStatsExtractor {
     Range nanosRange = getColumnStat(stats, "ts_nanos").getRange();
     // TODO: Paimon does not fully support stats at nanos precision - this is null for parquet
     // format in 1.3.1
-    assertNull(nanosRange);
+    assertEquals(Range.vector(null, null), nanosRange);
   }
 
   @Test
@@ -434,8 +443,65 @@ public class TestPaimonStatsExtractor {
     assertEquals(Range.vector(1, 2), idStat.getRange());
     assertEquals(0, idStat.getNumNulls());
     ColumnStat aStat = getColumnStat(stats, "a");
-    assertNull(aStat.getRange());
+    assertEquals(Range.vector(null, null), aStat.getRange());
     assertNull(aStat.getNumNulls());
+  }
+
+  @Test
+  void testAllNullColumnStats() throws Exception {
+    Schema schema =
+        Schema.newBuilder()
+            .primaryKey("id")
+            .column("id", DataTypes.INT())
+            .column("s", DataTypes.STRING())
+            .column("n", DataTypes.INT())
+            .option("bucket", "1")
+            .option("bucket-key", "id")
+            .option("full-compaction.delta-commits", "1")
+            .build();
+
+    FileStoreTable table =
+        ((TestPaimonTable)
+                TestPaimonTable.createTable(
+                    "all_null", null, tempDir, new Configuration(), false, schema))
+            .getPaimonTable();
+
+    TestPaimonTable.writeRows(
+        table, Arrays.asList(GenericRow.of(1, null, null), GenericRow.of(2, null, null)));
+
+    InternalSchema internalSchema = schemaExtractor.toInternalSchema(table.schema());
+    List<ColumnStat> stats =
+        extractor
+            .toInternalDataFiles(table, table.snapshotManager().latestSnapshot(), internalSchema)
+            .get(0)
+            .getColumnStats();
+
+    // every value of s and n is null in the file, so Paimon stores no min or max for them
+    for (String column : Arrays.asList("s", "n")) {
+      ColumnStat stat = getColumnStat(stats, column);
+      assertEquals(Range.vector(null, null), stat.getRange());
+      assertEquals(2, stat.getNumNulls());
+      assertEquals(2, stat.getNumValues());
+    }
+
+    // the targets read the bounds of every column stat, so they must accept these stats
+    org.apache.iceberg.Schema icebergSchema =
+        IcebergSchemaExtractor.getInstance().toIceberg(internalSchema);
+    Metrics metrics = IcebergColumnStatsConverter.getInstance().toIceberg(icebergSchema, 2, stats);
+    int idFieldId = icebergSchema.findField("id").fieldId();
+    int nFieldId = icebergSchema.findField("n").fieldId();
+    assertEquals(Collections.singleton(idFieldId), metrics.lowerBounds().keySet());
+    assertEquals(Collections.singleton(idFieldId), metrics.upperBounds().keySet());
+    assertEquals(2L, metrics.nullValueCounts().get(nFieldId));
+
+    JsonNode deltaStats =
+        new ObjectMapper()
+            .readTree(DeltaStatsUtils.convertStatsToDeltaFormat(internalSchema, 2, stats));
+    assertEquals(1, deltaStats.get("minValues").get("id").asInt());
+    assertEquals(2, deltaStats.get("maxValues").get("id").asInt());
+    assertFalse(deltaStats.get("minValues").hasNonNull("n"));
+    assertFalse(deltaStats.get("maxValues").hasNonNull("s"));
+    assertEquals(2, deltaStats.get("nullCount").get("n").asInt());
   }
 
   @Test
