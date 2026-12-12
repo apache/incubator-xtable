@@ -22,19 +22,32 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.Collectors;
 
 import org.apache.hadoop.conf.Configuration;
+import org.apache.paimon.Snapshot;
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.CatalogFactory;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.data.BinaryString;
 import org.apache.paimon.data.GenericRow;
+import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.data.Timestamp;
+import org.apache.paimon.deletionvectors.BucketedDvMaintainer;
+import org.apache.paimon.deletionvectors.DeletionVectorsIndexFile;
+import org.apache.paimon.disk.IOManager;
+import org.apache.paimon.index.IndexFileHandler;
+import org.apache.paimon.index.IndexFileMeta;
+import org.apache.paimon.io.CompactIncrement;
+import org.apache.paimon.io.DataIncrement;
 import org.apache.paimon.manifest.BucketEntry;
+import org.apache.paimon.manifest.ManifestEntry;
+import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.FileStoreTable;
@@ -42,6 +55,8 @@ import org.apache.paimon.table.sink.BatchTableCommit;
 import org.apache.paimon.table.sink.BatchTableWrite;
 import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.sink.CommitMessage;
+import org.apache.paimon.table.sink.CommitMessageImpl;
+import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.snapshot.SnapshotReader;
 import org.apache.paimon.types.BooleanType;
 import org.apache.paimon.types.DataField;
@@ -234,6 +249,7 @@ public class TestPaimonTable implements GenericTable<GenericRow, String> {
     BatchWriteBuilder batchWriteBuilder = table.newBatchWriteBuilder();
     SnapshotReader snapshotReader = table.newSnapshotReader();
     try (BatchTableWrite writer = batchWriteBuilder.newWrite()) {
+      writer.withIOManager(newIOManager());
       for (BucketEntry bucketEntry : snapshotReader.bucketEntries()) {
         writer.compact(bucketEntry.partition(), bucketEntry.bucket(), true);
       }
@@ -246,6 +262,7 @@ public class TestPaimonTable implements GenericTable<GenericRow, String> {
   public static void writeRows(FileStoreTable table, List<GenericRow> rows) {
     BatchWriteBuilder batchWriteBuilder = table.newBatchWriteBuilder();
     try (BatchTableWrite writer = batchWriteBuilder.newWrite()) {
+      writer.withIOManager(newIOManager());
       for (GenericRow row : rows) {
         writer.write(row);
       }
@@ -254,6 +271,70 @@ public class TestPaimonTable implements GenericTable<GenericRow, String> {
     } catch (Exception e) {
       throw new RuntimeException("Failed to write rows into Paimon table", e);
     }
+  }
+
+  /**
+   * Deletes the rows at the given positions of the first data file by committing a deletion vector,
+   * as a DELETE does on a table with deletion vectors enabled, instead of rewriting the file.
+   */
+  public static void deleteRowsWithDeletionVector(FileStoreTable table, long... positions) {
+    Snapshot snapshot = table.snapshotManager().latestSnapshot();
+    Iterator<ManifestEntry> dataFiles =
+        table.newSnapshotReader().withSnapshot(snapshot).readFileIterator();
+    if (!dataFiles.hasNext()) {
+      throw new IllegalStateException("Paimon table has no data file to delete rows from");
+    }
+    ManifestEntry dataFile = dataFiles.next();
+    IndexFileHandler indexFileHandler = table.store().newIndexFileHandler();
+    List<IndexFileMeta> currentIndexFiles =
+        indexFileHandler.scan(
+            snapshot,
+            DeletionVectorsIndexFile.DELETION_VECTORS_INDEX,
+            dataFile.partition(),
+            dataFile.bucket());
+    BucketedDvMaintainer dvMaintainer =
+        BucketedDvMaintainer.factory(indexFileHandler)
+            .create(dataFile.partition(), dataFile.bucket(), currentIndexFiles);
+    for (long position : positions) {
+      dvMaintainer.notifyNewDeletion(dataFile.file().fileName(), position);
+    }
+    List<IndexFileMeta> newIndexFiles = new ArrayList<>();
+    dvMaintainer.writeDeletionVectorsIndex().ifPresent(newIndexFiles::add);
+    CommitMessage message =
+        new CommitMessageImpl(
+            dataFile.partition(),
+            dataFile.bucket(),
+            table.coreOptions().bucket(),
+            new DataIncrement(
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.emptyList(),
+                newIndexFiles,
+                currentIndexFiles),
+            CompactIncrement.emptyIncrement());
+    try (BatchTableCommit commit = table.newBatchWriteBuilder().newCommit()) {
+      commit.commit(Collections.singletonList(message));
+    } catch (Exception e) {
+      throw new RuntimeException("Failed to commit a deletion vector to Paimon table", e);
+    }
+  }
+
+  /** Counts the rows Paimon returns for the latest snapshot, with deletion vectors applied. */
+  public static long countRows(FileStoreTable table) {
+    ReadBuilder readBuilder = table.newReadBuilder();
+    long[] count = new long[1];
+    try (RecordReader<InternalRow> reader =
+        readBuilder.newRead().createReader(readBuilder.newScan().plan())) {
+      reader.forEachRemaining(row -> count[0]++);
+    } catch (IOException e) {
+      throw new RuntimeException("Failed to read rows from Paimon table", e);
+    }
+    return count[0];
+  }
+
+  // a primary key table with deletion vectors needs a temp directory for its lookup compaction
+  private static IOManager newIOManager() {
+    return IOManager.create(System.getProperty("java.io.tmpdir"));
   }
 
   private static void commitWrites(BatchWriteBuilder batchWriteBuilder, BatchTableWrite writer)

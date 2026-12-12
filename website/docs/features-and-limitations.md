@@ -65,3 +65,7 @@ See [Write Hudi tables as Iceberg tables](/docs/how-to-iceberg-table-format).
 ### Parquet
 - Schema evolution across files in a Parquet source directory is not supported. XTable derives the table schema from the footer of a file with the most recent filesystem modification time; it does not merge or comprehensively validate schemas across all files. If the files have different schemas, synchronization may use a schema that does not represent every file or may fail while processing them. Copying or restoring files can also change their modification times and therefore change which schema XTable selects.
 - Hive-style partition columns that exist only in directory paths are not supported. When partition extraction is configured, XTable resolves each source field against the selected file's schema. If a partition column exists only in a directory path, such as `region=eu/`, XTable cannot synthesize the field or infer its type, and synchronization fails.
+
+### Paimon
+- Deletion vectors in a Paimon source are not converted. A DELETE on an append table with `deletion-vectors.enabled` changes no data file, so the targets would keep returning the deleted rows. A sync fails while a data file of such a table has a deletion vector. Once a compaction has rewritten those files, the next sync runs as a snapshot sync and the targets match the source again.
+- Primary key tables are synced from their top level files only, with or without deletion vectors, so the targets show the table as of its last full compaction.

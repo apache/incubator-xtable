@@ -19,16 +19,21 @@
 package org.apache.xtable.paimon;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 import lombok.extern.log4j.Log4j2;
 
 import org.apache.paimon.Snapshot;
+import org.apache.paimon.deletionvectors.DeletionVectorsIndexFile;
+import org.apache.paimon.index.DeletionVectorMeta;
 import org.apache.paimon.manifest.FileKind;
+import org.apache.paimon.manifest.IndexManifestEntry;
 import org.apache.paimon.manifest.ManifestEntry;
 import org.apache.paimon.manifest.ManifestFile;
 import org.apache.paimon.manifest.ManifestFileMeta;
@@ -36,6 +41,7 @@ import org.apache.paimon.manifest.ManifestList;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.source.snapshot.SnapshotReader;
 
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.InternalFilesDiff;
@@ -57,12 +63,95 @@ public class PaimonDataFileExtractor {
   public List<InternalDataFile> toInternalDataFiles(
       FileStoreTable table, Snapshot snapshot, InternalSchema internalSchema) {
     List<InternalDataFile> result = new ArrayList<>();
+    Set<String> filesWithDeletionVectors = getFilesWithDeletionVectors(table, snapshot);
     Iterator<ManifestEntry> manifestEntryIterator =
         newSnapshotReader(table, snapshot).readFileIterator();
     while (manifestEntryIterator.hasNext()) {
-      result.add(toInternalDataFile(table, manifestEntryIterator.next(), internalSchema));
+      ManifestEntry entry = manifestEntryIterator.next();
+      if (filesWithDeletionVectors.contains(entry.file().fileName())) {
+        throw deletionVectorsNotSupported(table, snapshot, entry.file().fileName());
+      }
+      result.add(toInternalDataFile(table, entry, internalSchema));
     }
     return result;
+  }
+
+  /**
+   * Fails if a data file of the snapshot has a deletion vector. XTable converts only data files, so
+   * a target synced from such a snapshot would still return the rows the deletion vector removes.
+   *
+   * @param table the Paimon table
+   * @param snapshot the snapshot to check
+   * @throws NotSupportedException if a data file of the snapshot has a deletion vector
+   */
+  public void checkNoDeletionVectors(FileStoreTable table, Snapshot snapshot) {
+    Optional<String> file = findFileWithDeletionVector(table, snapshot);
+    if (file.isPresent()) {
+      throw deletionVectorsNotSupported(table, snapshot, file.get());
+    }
+  }
+
+  /**
+   * Checks whether a data file of the snapshot has a deletion vector.
+   *
+   * @param table the Paimon table
+   * @param snapshot the snapshot to check
+   * @return true if a data file of the snapshot has a deletion vector
+   */
+  public boolean hasDeletionVectors(FileStoreTable table, Snapshot snapshot) {
+    return findFileWithDeletionVector(table, snapshot).isPresent();
+  }
+
+  private Optional<String> findFileWithDeletionVector(FileStoreTable table, Snapshot snapshot) {
+    Set<String> filesWithDeletionVectors = getFilesWithDeletionVectors(table, snapshot);
+    if (filesWithDeletionVectors.isEmpty()) {
+      return Optional.empty();
+    }
+    Iterator<ManifestEntry> manifestEntryIterator =
+        newSnapshotReader(table, snapshot).readFileIterator();
+    while (manifestEntryIterator.hasNext()) {
+      String fileName = manifestEntryIterator.next().file().fileName();
+      if (filesWithDeletionVectors.contains(fileName)) {
+        return Optional.of(fileName);
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * Returns the names of the data files the deletion vector index of the snapshot has an entry for.
+   * Only the index manifest of the snapshot is read.
+   *
+   * <p>Primary key tables are left out. Only their top level files are synced, so the targets
+   * already show the table as of its last full compaction, with or without deletion vectors.
+   */
+  private Set<String> getFilesWithDeletionVectors(FileStoreTable table, Snapshot snapshot) {
+    if (!table.schema().primaryKeys().isEmpty()) {
+      return Collections.emptySet();
+    }
+    Set<String> fileNames = new HashSet<>();
+    List<IndexManifestEntry> indexEntries =
+        table
+            .store()
+            .newIndexFileHandler()
+            .scan(snapshot, DeletionVectorsIndexFile.DELETION_VECTORS_INDEX);
+    for (IndexManifestEntry indexEntry : indexEntries) {
+      Map<String, DeletionVectorMeta> deletionVectors = indexEntry.indexFile().dvRanges();
+      if (deletionVectors != null) {
+        fileNames.addAll(deletionVectors.keySet());
+      }
+    }
+    return fileNames;
+  }
+
+  private static NotSupportedException deletionVectorsNotSupported(
+      FileStoreTable table, Snapshot snapshot, String fileName) {
+    return new NotSupportedException(
+        String.format(
+            "Paimon deletion vectors are not supported by XTable conversion targets. In snapshot"
+                + " %d of table %s, data file %s has a deletion vector, so the targets would"
+                + " still return its deleted rows.",
+            snapshot.id(), table.name(), fileName));
   }
 
   /**
