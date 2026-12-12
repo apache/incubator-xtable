@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -38,7 +39,9 @@ import org.apache.paimon.manifest.ManifestList;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.source.snapshot.SnapshotReader;
 
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.schema.InternalSchema;
+import org.apache.xtable.model.storage.FileFormat;
 import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.paimon.PaimonStatsExtractor.StatsLayout;
@@ -89,6 +92,7 @@ public class PaimonDataFileExtractor {
     return InternalDataFile.builder()
         .physicalPath(toFullPhysicalPath(table, entry))
         .partitionSubdirectory(Optional.of(bucketPath(entry)))
+        .fileFormat(toFileFormat(entry.file().fileFormat()))
         .fileSizeBytes(entry.file().fileSize())
         .lastModified(entry.file().creationTimeEpochMillis())
         .recordCount(entry.file().rowCount())
@@ -99,6 +103,24 @@ public class PaimonDataFileExtractor {
                 entry.file(),
                 getStatsLayout(table, entry.file().schemaId(), internalSchema, statsLayouts)))
         .build();
+  }
+
+  /**
+   * Maps the format of a Paimon data file, which the {@code file.format} table option sets when the
+   * file is written, to the internal file format.
+   */
+  static FileFormat toFileFormat(String paimonFileFormat) {
+    switch (paimonFileFormat.toLowerCase(Locale.ROOT)) {
+      case "parquet":
+        return FileFormat.APACHE_PARQUET;
+      case "orc":
+        return FileFormat.APACHE_ORC;
+      case "avro":
+        return FileFormat.APACHE_AVRO;
+      default:
+        throw new NotSupportedException(
+            "Paimon data files in " + paimonFileFormat + " format are not supported");
+    }
   }
 
   private String toFullPhysicalPath(FileStoreTable table, ManifestEntry entry) {
