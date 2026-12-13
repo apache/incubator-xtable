@@ -35,12 +35,11 @@ import lombok.experimental.SuperBuilder;
 import org.apache.xtable.model.stat.PartitionValue;
 
 /**
- * A deletion vector: the positions of the rows of one data file that are deleted, without the data
- * file being rewritten.
+ * Marks the rows of one data file that are deleted, without the data file being rewritten.
  *
  * <p>A deletion vector holds the complete set of deleted positions of its data file as of the
  * commit or snapshot it belongs to. A newer deletion vector for the same data file replaces the
- * older one; it is not merged with it. A snapshot has at most one deletion vector per data file.
+ * older one and is not merged with it. A snapshot has at most one deletion vector per data file.
  *
  * <p>The deleted positions are read through {@link #ordinalsIterator()} only. Sources must not read
  * or decode the deletion vector before that method is called. Instances are in-memory only and are
@@ -56,13 +55,13 @@ import org.apache.xtable.model.stat.PartitionValue;
 @ToString(callSuper = true)
 @EqualsAndHashCode(callSuper = true)
 public class InternalDeletionVector extends InternalFile {
-  // super.getPhysicalPath() is the absolute path (with scheme) of the file that holds the deletion
-  // vector. A deletion vector stored in the source's metadata has no file of its own; its physical
-  // path is then a source-specific name that is not a readable file.
+  // super.getPhysicalPath() is the absolute path, with scheme, of the file that holds the deletion
+  // vector. A deletion vector stored in the source's metadata has no file of its own, and its
+  // physical path is then a source-specific name that is not a readable file.
   // super.getFileSizeBytes() is the size of the serialized deletion vector
   // super.getRecordCount() is the number of deleted records
 
-  // path (absolute with scheme) of the data file to which this deletion vector belongs, the same
+  // absolute path, with scheme, of the data file to which this deletion vector belongs, the same
   // string as the physical path of that data file's InternalDataFile
   @NonNull String dataFilePath;
 
@@ -91,10 +90,10 @@ public class InternalDeletionVector extends InternalFile {
   Supplier<PrimitiveIterator.OfLong> ordinalsSupplier;
 
   /**
-   * Returns a new iterator over the ordinals (0-based row positions) of the records deleted from
-   * the linked data file, in ascending order. The source reads the deletion vector when this method
-   * is called, and the iterator decodes it as it advances, so a large deletion vector is never held
-   * as a list of positions.
+   * Returns a new iterator over the ordinals, the 0-based row positions, of the records deleted
+   * from the linked data file, in ascending order. The source reads the deletion vector when this
+   * method is called, and the iterator decodes it as it advances, so a large deletion vector is
+   * never held as a list of positions.
    *
    * @return a new iterator over the deleted ordinals
    */

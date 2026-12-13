@@ -87,7 +87,7 @@ public class TestInternalDeletionVector {
 
   @Test
   void largeDeletionVectorIsIteratedAsItIsProduced() {
-    // 50 million ordinals spread over positions above 2^32 would need 400 MB as a long[]; the
+    // 50 million ordinals spread over positions above 2^32 would need 400 MB as a long[], and the
     // iterator produces them one at a time
     long count = 50_000_000L;
     long start = (1L << 32) - 10;

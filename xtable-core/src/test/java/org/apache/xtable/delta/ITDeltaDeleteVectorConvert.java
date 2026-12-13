@@ -79,7 +79,7 @@ public class ITDeltaDeleteVectorConvert {
   private DeltaConversionSourceProvider conversionSourceProvider;
   private TestSparkDeltaTable testSparkDeltaTable;
   private SourceTable tableConfig;
-  // ids of each data file in physical row order; data files never change, so each is read once
+  // ids of each data file in physical row order. Data files never change, so each is read once
   private final Map<String, List<Integer>> physicalIdsByDataFile = new HashMap<>();
 
   @BeforeAll

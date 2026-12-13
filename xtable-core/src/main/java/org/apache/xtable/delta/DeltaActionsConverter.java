@@ -145,7 +145,7 @@ public class DeltaActionsConverter {
   }
 
   /**
-   * Converts the deletion vector of an AddFile action. No deletion vector data is read here; the
+   * Converts the deletion vector of an AddFile action. No deletion vector data is read here. The
    * ordinals are read by {@link DeltaDeletionVectorReader} when the consumer asks for them.
    *
    * @param addFile the add file action

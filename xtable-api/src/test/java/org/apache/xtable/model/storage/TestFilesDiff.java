@@ -85,7 +85,7 @@ public class TestFilesDiff {
 
     FilesDiff<InternalFile, File> diff =
         FilesDiff.findNewAndRemovedFiles(latestFileGroups, previousFiles);
-    // only data files are compared; targets reconcile deletion vectors by data file path
+    // only data files are compared, and targets reconcile deletion vectors by data file path
     assertEquals(new HashSet<>(Arrays.asList(file2, file3)), diff.getFilesAdded());
     assertEquals(Collections.singleton(previousFile4), diff.getFilesRemoved());
   }

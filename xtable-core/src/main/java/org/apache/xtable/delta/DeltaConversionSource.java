@@ -140,7 +140,7 @@ public class DeltaConversionSource implements ConversionSource<Long> {
     // All 4 of the following data structures use data file's absolute path as the key
     Map<String, InternalDataFile> addedFiles = new HashMap<>();
     Map<String, InternalDataFile> removedFiles = new HashMap<>();
-    // Deletion vectors of added files, and of removed files (the deletion vectors being retired)
+    // Deletion vectors of added files, and the retired deletion vectors of removed files
     Map<String, InternalDeletionVector> addedDeletionVectors = new HashMap<>();
     Map<String, InternalDeletionVector> removedDeletionVectors = new HashMap<>();
 
@@ -190,11 +190,12 @@ public class DeltaConversionSource implements ConversionSource<Long> {
     }
 
     // In Delta Lake, a commit that changes the deletion vector of a data file without rewriting the
-    // file (a DELETE, or a RESTORE to a version with another deletion vector or none) removes the
-    // file and adds it again with the new deletion vector. The data file does not change, so the
-    // Remove and Add pair is dropped from the data files. Only the deletion vectors are kept: the
-    // new one as added and the retired one as removed. An Add with a deletion vector and no Remove
-    // for the same path is a real addition, for example when RESTORE brings back a compacted file.
+    // file removes the file and adds it again with the new deletion vector. A DELETE does this, and
+    // so does a RESTORE to a version with another deletion vector or none. The data file does not
+    // change, so the Remove and Add pair is dropped from the data files. Only the deletion vectors
+    // are kept, the new one as added and the retired one as removed. An Add with a deletion vector
+    // and no Remove for the same path is a real addition, for example when RESTORE brings back a
+    // compacted file.
     Set<String> dataFilesWithDeletionVectors = new HashSet<>(addedDeletionVectors.keySet());
     dataFilesWithDeletionVectors.addAll(removedDeletionVectors.keySet());
     for (String dataFileForDeletionVector : dataFilesWithDeletionVectors) {

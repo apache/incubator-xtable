@@ -102,8 +102,8 @@ public class TestDeltaDeletionVectorReader {
 
   /**
    * Deletion vectors written by a Delta 2.4 DELETE. One DELETE over three files writes the three
-   * deletion vectors into one file, with storage type {@code u}. The same vectors are also read as
-   * storage type {@code p} (absolute path) and {@code i} (inline).
+   * deletion vectors into one file, with storage type {@code u}. The same vectors are also read
+   * through an absolute path as storage type {@code p} and inline as storage type {@code i}.
    */
   @Test
   void readsDeletionVectorsWrittenByDelta() {

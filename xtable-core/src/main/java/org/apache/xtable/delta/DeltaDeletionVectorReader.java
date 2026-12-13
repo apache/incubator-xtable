@@ -47,14 +47,14 @@ import org.apache.xtable.exception.ReadException;
 /**
  * Reads the ordinals of the rows deleted by a Delta Lake deletion vector.
  *
- * <p>Supports the three storage types of the Delta protocol: {@code u} (a file in the table
- * directory whose name is derived from a UUID), {@code p} (a file at an absolute path) and {@code
- * i} (inline in the commit log). delta-core resolves the file path and decodes inline data, and
- * checks the size prefix and the checksum of a deletion vector read from a file.
+ * <p>Supports the three storage types of the Delta protocol. Type {@code u} is a file in the table
+ * directory whose name is derived from a UUID, type {@code p} is a file at an absolute path, and
+ * type {@code i} is stored inline in the commit log. delta-core resolves the file path and decodes
+ * inline data, and checks the size prefix and the checksum of a deletion vector read from a file.
  *
- * <p>delta-core's {@code RoaringBitmapArray} returns all ordinals at once ({@code values()}) or
- * pushes them to a callback ({@code forEach}). To iterate without materializing the ordinals, this
- * class decodes the portable serialization of the bitmap itself, one 32-bit bucket at a time.
+ * <p>delta-core's {@code RoaringBitmapArray} returns all ordinals at once with {@code values()} or
+ * pushes them to a callback with {@code forEach}. To iterate without materializing the ordinals,
+ * this class decodes the portable serialization of the bitmap itself, one 32-bit bucket at a time.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class DeltaDeletionVectorReader {
@@ -63,8 +63,8 @@ public final class DeltaDeletionVectorReader {
 
   /**
    * Returns a supplier of iterators over the ordinals deleted by the deletion vector. Nothing is
-   * read when the supplier is created. Each call to the supplier reads the deletion vector (for the
-   * storage types {@code u} and {@code p}, from its file) and returns a new iterator that decodes
+   * read when the supplier is created. Each call to the supplier reads the deletion vector, from
+   * its file for the storage types {@code u} and {@code p}, and returns a new iterator that decodes
    * the ordinals in ascending order as it advances.
    *
    * @param descriptor the deletion vector descriptor from an {@code AddFile} or {@code RemoveFile}
