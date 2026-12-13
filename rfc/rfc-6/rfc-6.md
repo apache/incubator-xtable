@@ -31,6 +31,8 @@ GH Feature Request: https://github.com/apache/incubator-xtable/issues/1026
 
 Related: #339, #341, #346, #347, #640
 
+Discussion thread: https://lists.apache.org/thread/xnt1njc2qd0q0cyfftrkb6879sfjt5ms
+
 Status: Proposed.
 
 ## Abstract
