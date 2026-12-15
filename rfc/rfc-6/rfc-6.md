@@ -40,8 +40,8 @@ Status: Proposed.
 An Iceberg source with merge-on-read deletes is synced as if every row were still live, so the
 targets return rows that the source has deleted (#1026). #1027 turns that into a failed sync. This
 RFC proposes to carry the deletes to the Delta target instead, in phases. The first phase covers
-Iceberg v3 deletion vectors, which a Delta table can reference in place without copying or
-rewriting anything.
+Iceberg v3 deletion vectors, whose blob a Delta table can read as is, either copied byte for byte
+into the target or referenced in place.
 
 ## Background
 
@@ -116,10 +116,17 @@ sync. The second row is new: a target that is behind by a delete and an expiry c
 all, where today it would return stale rows. The window is the same as for data files, between
 the source expiring a file and the next sync, but it now also opens for tables that only delete.
 
+Copying the vector into the target, the default below, removes the second row. Data files still
+depend on the source's retention as they do today.
+
 ## Scope
 
 In scope: Iceberg source to Delta target, for v3 deletion vectors (phase 1 and 2) and v2 position
 delete files (phase 3), in snapshot and incremental sync.
+
+Phase 1 targets Spark merge-on-read `DELETE`, `UPDATE` and `MERGE` on format-version 3 tables,
+which is where Iceberg writes deletion vectors. Spark merge-on-read on v2 writes position delete
+files (phase 3). Flink upserts and other CDC writers use equality deletes and stay unsupported.
 
 Out of scope, and still rejected by the check from #1027:
 
@@ -142,9 +149,11 @@ positions for targets that have to rewrite it. Reasons:
 
 - It is how both the Iceberg scan (`FileScanTask.deletes()`) and the Delta log (`add.deletionVector`)
   present it, so neither side has to join two lists.
-- `InternalFilesDiff.from` compares files by path. A data file whose vector changed has the same
-  path, so the comparison has to include the vector either way, and that is simpler when it is a
-  field of the file.
+- Snapshot sync compares files by path: both Delta targets call `FilesDiff.findNewAndRemovedFiles`
+  from `applySnapshot` (`DeltaDataFileUpdatesExtractor`, `DeltaKernelDataFileUpdatesExtractor`),
+  and the Iceberg target does the same in `IcebergDataFileUpdatesSync`. A data file whose vector
+  changed has the same path, so the comparison has to include the vector either way, and that is
+  simpler when it is a field of the file.
 - Targets that do not understand the field can detect it on the file they are about to add and
   fail, per target.
 
@@ -163,14 +172,26 @@ vector. This is the main open question of the RFC.
 
 ### Delta target
 
-- The first sync that sees a vector upgrades the table protocol to reader version 3 and writer
-  version 7 with the `deletionVectors` feature. Tables without vectors stay at 1 and 4.
-- An updated file is written as a `remove` of the old entry and an `add` with the descriptor from
-  the table above. `DeltaDataFileUpdatesExtractor` passes `null` for the vector today, and the
-  Kernel target does the same in `DeltaKernelDataFileUpdatesExtractor`.
-- Phase 1 and 2 reference the Puffin blob in place. A property switches to copying the blob into
-  a Delta DV file under the target for users who expire source snapshots more often than they
-  sync. Whether in place should be the default is the second open question.
+- Conversion is enabled per target by a property. The first sync that sees a vector upgrades the
+  protocol to reader version 3 and writer version 7 with the `deletionVectors` feature and sets
+  `delta.enableDeletionVectors=true`, which the protocol requires before a writer adds vectors.
+  `DeltaConversionTarget` rebuilds the table configuration on every commit, so the property is
+  added in `getConfigurationsForDeltaSync`. Tables without vectors stay at 1 and 4.
+- Both `applySnapshot` methods treat a file whose path matches but whose vector differs as
+  changed: the target entry is removed and the file is added with the new descriptor.
+- Every `remove` is built from the target's current entry for that path, so it carries the
+  vector that entry has, in place or copied, and matches its `(path, uniqueId)` key. Today only
+  the Spark snapshot path does this (`AddFile::remove`); both `applyDiff` paths and the Kernel
+  snapshot path rebuild the remove from `InternalDataFile` without a vector. Incremental sync
+  has to look up the target entries for the paths in the diff.
+- Files with a vector keep `numRecords` as the physical count (the Iceberg source already uses
+  `DataFile.recordCount()`) and get `tightBounds: false`. Kernel 4.0 `DataFileStatistics` has no
+  `tightBounds`, so the Kernel target writes only `numRecords` for those files.
+- By default the blob is copied into a Delta DV file under the target table, written the way
+  Delta writes its own (storageType `u`): a version byte followed by the Iceberg blob unchanged,
+  so offset 1 and `sizeInBytes` = `content_size_in_bytes - 8`. Referencing the Puffin blob in
+  place (the table in Background) is a property for users who sync after every commit and
+  expire later.
 
 ### Other targets
 
@@ -180,17 +201,21 @@ the same table fails.
 
 ### Phases
 
-1. Model change, Iceberg snapshot sync and Delta target (both implementations) for v3 DVs.
+1. Model change, Iceberg snapshot sync and Delta target (both implementations) for v3 DVs,
+   copying by default and in place as an option.
 2. Incremental sync for v3 DVs: new vector, replaced vector, vector removed by compaction.
 3. v2 position delete files. All position deletes of a data file are merged into one bitmap and
-   written as a Delta DV file, since there is no blob to point at.
+   written as a Delta DV file, since there is no blob to point at. Each delete file is read once
+   per sync and split into one bitmap per data file (rows are sorted by `file_path`, `pos`);
+   files with `referenced_data_file` set are read lazily.
 4. Follow-ups, each on its own: equality deletes, the Iceberg target (#348), Hudi.
 
 ## Rollout/Adoption Plan
 
 - No change for tables without delete files.
-- The conversion is off by default behind a target property until phase 2 is in, and the #1027
-  check stays in front of everything that is not converted.
+- The conversion is off by default behind a target property, also after phase 2, because it
+  upgrades the target protocol. With it off, or for deletes that are not converted, the #1027
+  check fails the sync.
 - A Delta target with vectors needs readers that support the `deletionVectors` feature. The
   protocol upgrade only happens for tables that have vectors.
 - Targets that were synced from a table with delete files by an earlier release already contain
@@ -200,9 +225,13 @@ the same table fails.
 
 ## Test Plan
 
-- `ITConversionController`: row-count equivalence between source and Delta target for a v3
-  `DELETE`, a second `DELETE` on the same file, an `UPDATE`, and compaction, in both sync modes,
-  for `DeltaConversionTarget` and `DeltaKernelConversionTarget`.
+- `ITConversionController`: the source and Delta target return the same rows (ids and updated
+  values, compared both ways) for a v3 `DELETE`, a second `DELETE` on the same file, an `UPDATE`,
+  and compaction, in both sync modes, for `DeltaConversionTarget` and
+  `DeltaKernelConversionTarget`. Tables have several data files per partition, and each sync is
+  run twice to check the second one changes nothing.
+- Filtered reads on a column whose min or max row was deleted, to check the wide bounds.
+- Copy mode and in-place mode, and the target after a source `expire_snapshots`.
 - The target is read with Delta Spark and with Delta Kernel.
 - Unit tests for the descriptor mapping, the protocol upgrade and the per-target failure.
 - A test that a Hudi target of the same table still fails with the #1027 message.
@@ -210,8 +239,7 @@ the same table fails.
 ## Open questions
 
 1. Delete as a field of `InternalDataFile`, or as a separate `InternalFile` as in RFC-2.
-2. Reference in place by default, or copy by default.
-3. Delta `VACUUM` on a table whose vectors live outside the Delta DV files. Not measured yet;
-   #1021 is the related report for Iceberg metadata.
-4. Object stores. The experiment ran on a local file system with `file:` paths. The absolute
+2. Delta `VACUUM`: that it removes replaced copies, and that it leaves in-place Puffin files
+   alone. Not measured yet; #1021 is the related report for Iceberg metadata.
+3. Object stores. The experiment ran on a local file system with `file:` paths. The absolute
    path form is the same for `s3a://`, but it has not been run there.
