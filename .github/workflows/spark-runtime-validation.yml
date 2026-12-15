@@ -58,6 +58,9 @@ jobs:
           java-version: '11'
           distribution: 'temurin'
           cache: maven
+          # Only `main` saves. Each pull request otherwise writes its own ~2.2 GB
+          # entry, which together push the repository past its 10 GB cache budget.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Cache Spark distribution
         uses: actions/cache@v6
