@@ -175,8 +175,10 @@ vector. This is the main open question of the RFC.
 - Conversion is enabled per target by a property. The first sync that sees a vector upgrades the
   protocol to reader version 3 and writer version 7 with the `deletionVectors` feature and sets
   `delta.enableDeletionVectors=true`, which the protocol requires before a writer adds vectors.
-  `DeltaConversionTarget` rebuilds the table configuration on every commit, so the property is
-  added in `getConfigurationsForDeltaSync`. Tables without vectors stay at 1 and 4.
+  Both targets drop the property on their next sync today (measured with `DeltaConversionTarget`
+  and `DeltaKernelConversionTarget`; the protocol stays at 3 and 7), so both add it in
+  `getConfigurationsForDeltaSync` on every commit. Kernel 4.0 accepts it through
+  `withTableProperties` and upgrades the protocol itself. Tables without vectors stay at 1 and 4.
 - Both `applySnapshot` methods treat a file whose path matches but whose vector differs as
   changed: the target entry is removed and the file is added with the new descriptor.
 - Every `remove` is built from the target's current entry for that path, so it carries the
@@ -191,7 +193,9 @@ vector. This is the main open question of the RFC.
   Delta writes its own (storageType `u`): a version byte followed by the Iceberg blob unchanged,
   so offset 1 and `sizeInBytes` = `content_size_in_bytes - 8`. Referencing the Puffin blob in
   place (the table in Background) is a property for users who sync after every commit and
-  expire later.
+  expire later. Delta `VACUUM` does not count a `p` vector as referenced: with `RETAIN 0 HOURS`,
+  Delta 2.4 deleted the Puffin file an in-place vector pointed at, and the target could no longer
+  be read. In place therefore also means not running `VACUUM` on the target.
 
 ### Other targets
 
@@ -239,7 +243,10 @@ the same table fails.
 ## Open questions
 
 1. Delete as a field of `InternalDataFile`, or as a separate `InternalFile` as in RFC-2.
-2. Delta `VACUUM`: that it removes replaced copies, and that it leaves in-place Puffin files
-   alone. Not measured yet; #1021 is the related report for Iceberg metadata.
+2. Delta `VACUUM` on a target that shares the Iceberg table root. Measured with `RETAIN 0 HOURS`
+   on Delta 2.4: with copies it removes the replaced copies and keeps the current one; with
+   in-place vectors it deletes the Puffin file the vector points at; in both cases it deletes the
+   Iceberg `metadata/` files and the source table is gone, as reported in #1021. What the docs
+   should say about `VACUUM` on such targets is open.
 3. Object stores. The experiment ran on a local file system with `file:` paths. The absolute
    path form is the same for `s3a://`, but it has not been run there.
