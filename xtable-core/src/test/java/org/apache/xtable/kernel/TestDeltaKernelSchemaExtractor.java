@@ -1712,6 +1712,47 @@ public class TestDeltaKernelSchemaExtractor {
   }
 
   @Test
+  public void testFromInternalSchemaFieldIds() {
+    InternalSchema internalSchema =
+        extractor.toInternalSchema(getSchemaWithFieldIds("delta.columnMapping.id"));
+
+    assertEquals(
+        getSchemaWithFieldIds("xtableFieldId"), extractor.fromInternalSchema(internalSchema));
+    assertEquals(
+        getSchemaWithFieldIds("delta.columnMapping.id"),
+        extractor.fromInternalSchemaWithColumnMappingIds(internalSchema));
+  }
+
+  /** Returns a schema with a field id on every struct field, in each place a struct can nest. */
+  private static StructType getSchemaWithFieldIds(String fieldIdKey) {
+    return new StructType()
+        .add("id", LongType.LONG, false, fieldId(fieldIdKey, 1))
+        .add(
+            "address",
+            new StructType().add("city", StringType.STRING, true, fieldId(fieldIdKey, 3)),
+            true,
+            fieldId(fieldIdKey, 2))
+        .add(
+            "items",
+            new ArrayType(
+                new StructType().add("sku", StringType.STRING, true, fieldId(fieldIdKey, 5)), true),
+            true,
+            fieldId(fieldIdKey, 4))
+        .add(
+            "prices",
+            new MapType(
+                new StructType().add("region", StringType.STRING, true, fieldId(fieldIdKey, 7)),
+                new StructType().add("amount", DoubleType.DOUBLE, true, fieldId(fieldIdKey, 8)),
+                true),
+            true,
+            fieldId(fieldIdKey, 6));
+  }
+
+  private static FieldMetadata fieldId(String fieldIdKey, long id) {
+    return FieldMetadata.builder().putLong(fieldIdKey, id).build();
+  }
+
+  @Test
   public void testRoundTripConversion() {
     // Create a Delta Kernel StructType
     StructType originalDeltaSchema =

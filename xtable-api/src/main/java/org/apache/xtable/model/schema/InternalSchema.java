@@ -82,6 +82,12 @@ public class InternalSchema {
   public static final String XTABLE_LOGICAL_TYPE = "xtableLogicalType";
 
   /**
+   * Field metadata key under which a target records the source's field id, for a table that cannot
+   * use the field id key of its own format.
+   */
+  public static final String XTABLE_FIELD_ID = "xtableFieldId";
+
+  /**
    * Performs a level-order traversal of the schema and returns a list of all fields. Use this
    * method to get a list that includes nested fields. Use {@link InternalSchema#getFields()} when
    * fetching the top level fields.

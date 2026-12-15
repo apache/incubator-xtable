@@ -48,7 +48,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import io.delta.kernel.Operation;
 import io.delta.kernel.Snapshot;
 import io.delta.kernel.Table;
 import io.delta.kernel.data.FilteredColumnarBatch;
@@ -58,6 +61,10 @@ import io.delta.kernel.engine.Engine;
 import io.delta.kernel.internal.ScanImpl;
 import io.delta.kernel.internal.SnapshotImpl;
 import io.delta.kernel.internal.actions.AddFile;
+import io.delta.kernel.types.FieldMetadata;
+import io.delta.kernel.types.StringType;
+import io.delta.kernel.types.StructType;
+import io.delta.kernel.utils.CloseableIterable;
 import io.delta.kernel.utils.CloseableIterator;
 
 import org.apache.xtable.conversion.TargetTable;
@@ -187,6 +194,70 @@ public class TestDeltaKernelSync {
     // The table must be left exactly as the first sync left it: the second sync's files must not
     // have been committed alongside a stale schema.
     validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile1, dataFile2)));
+  }
+
+  @Test
+  public void testSourceFieldIdsAreNotColumnMappingIds() throws Exception {
+    // The table does not enable column mapping, and readers such as delta-rs reject a table that
+    // has delta.columnMapping.id in its schema without it.
+    InternalTable table =
+        getInternalTable(
+            tableName, basePath, getInternalSchemaWithFieldIds(), null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+
+    assertEquals(
+        SyncStatusCode.SUCCESS, syncSnapshot(buildSnapshot(table, "0", dataFile1)).getStatusCode());
+    StructType expectedSchema = getKernelSchemaWithFieldIds("xtableFieldId");
+    assertEquals(expectedSchema, getTableSchema());
+
+    // The same schema is not drift on the next sync.
+    assertEquals(
+        SyncStatusCode.SUCCESS, syncSnapshot(buildSnapshot(table, "1", dataFile2)).getStatusCode());
+    assertEquals(expectedSchema, getTableSchema());
+    validateDeltaTable(basePath, Collections.singleton(dataFile2));
+  }
+
+  @Test
+  public void testSyncToTableWithColumnMappingIds() throws Exception {
+    // Earlier versions wrote the field ids under delta.columnMapping.id. The Kernel cannot rewrite
+    // the schema of an existing table, so those tables have to keep syncing with the one they have.
+    StructType existingSchema = getKernelSchemaWithFieldIds("delta.columnMapping.id");
+    createTable(existingSchema);
+
+    InternalSchema schema = getInternalSchemaWithFieldIds();
+    InternalTable table = getInternalTable(tableName, basePath, schema, null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    assertEquals(
+        SyncStatusCode.SUCCESS, syncSnapshot(buildSnapshot(table, "0", dataFile1)).getStatusCode());
+    assertEquals(existingSchema, getTableSchema());
+    validateDeltaTable(basePath, Collections.singleton(dataFile1));
+
+    // A real schema change still fails the sync.
+    List<InternalField> fewerFields = schema.getFields().subList(0, schema.getFields().size() - 1);
+    assertSchemaChangeFailsSync(
+        schema.toBuilder().fields(fewerFields).build(), Collections.singleton(dataFile1));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testColumnAddedBackUnderSameNameFailsSync(boolean createdByEarlierVersion)
+      throws Exception {
+    // The old files still hold the values of the dropped column under the same name. Only the field
+    // id shows that the new column is a different one.
+    if (createdByEarlierVersion) {
+      createTable(getKernelSchemaWithFieldIds("delta.columnMapping.id"));
+    }
+    InternalSchema schema = getInternalSchemaWithFieldIds();
+    InternalTable table = getInternalTable(tableName, basePath, schema, null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    assertEquals(
+        SyncStatusCode.SUCCESS, syncSnapshot(buildSnapshot(table, "0", dataFile1)).getStatusCode());
+
+    List<InternalField> fields = new ArrayList<>(schema.getFields());
+    fields.set(0, fields.get(0).toBuilder().fieldId(20).build());
+    assertSchemaChangeFailsSync(
+        schema.toBuilder().fields(fields).build(), Collections.singleton(dataFile1));
   }
 
   @Test
@@ -469,6 +540,36 @@ public class TestDeltaKernelSync {
     assertNotNull(syncMetadata.getLastInstantSynced(), "Last instant synced should not be null");
   }
 
+  private SyncResult.SyncStatus syncSnapshot(InternalSnapshot snapshot) {
+    return TableFormatSync.getInstance()
+        .syncSnapshot(Collections.singletonList(conversionTarget), snapshot)
+        .get(TableFormat.DELTA)
+        .getTableFormatSyncStatus();
+  }
+
+  private void assertSchemaChangeFailsSync(
+      InternalSchema changedSchema, Set<InternalDataFile> expectedFiles) throws IOException {
+    InternalTable table =
+        getInternalTable(tableName, basePath, changedSchema, null, LAST_COMMIT_TIME);
+    SyncResult.SyncStatus status =
+        syncSnapshot(buildSnapshot(table, "9", getDataFile(9, Collections.emptyList(), basePath)));
+    assertEquals(SyncStatusCode.ERROR, status.getStatusCode());
+    assertTrue(status.getErrorDetails().getErrorMessage().contains("delta/issues/4305"));
+    validateDeltaTable(basePath, expectedFiles);
+  }
+
+  private void createTable(StructType schema) {
+    Table.forPath(engine, basePath.toString())
+        .createTransactionBuilder(engine, "test", Operation.CREATE_TABLE)
+        .withSchema(engine, schema)
+        .build(engine)
+        .commit(engine, CloseableIterable.emptyIterable());
+  }
+
+  private StructType getTableSchema() {
+    return Table.forPath(engine, basePath.toString()).getLatestSnapshot(engine).getSchema();
+  }
+
   private void validateDeltaTable(Path basePath, Set<InternalDataFile> expectedFiles)
       throws IOException {
     Table table = Table.forPath(engine, basePath.toString());
@@ -557,6 +658,55 @@ public class TestDeltaKernelSync {
     } catch (IOException e) {
       throw new RuntimeException("Failed to create test data file", e);
     }
+  }
+
+  private InternalSchema getInternalSchemaWithFieldIds() {
+    InternalField city =
+        InternalField.builder().name("city").fieldId(3).schema(getStringSchema()).build();
+    InternalField address =
+        InternalField.builder()
+            .name("address")
+            .fieldId(2)
+            .schema(
+                InternalSchema.builder()
+                    .name("struct")
+                    .dataType(InternalType.RECORD)
+                    .isNullable(true)
+                    .fields(Collections.singletonList(city))
+                    .build())
+            .build();
+    return InternalSchema.builder()
+        .name("top_level_schema")
+        .dataType(InternalType.RECORD)
+        .isNullable(false)
+        .fields(
+            Arrays.asList(
+                InternalField.builder().name("name").fieldId(1).schema(getStringSchema()).build(),
+                address))
+        .build();
+  }
+
+  private InternalSchema getStringSchema() {
+    return InternalSchema.builder()
+        .name("string")
+        .dataType(InternalType.STRING)
+        .isNullable(true)
+        .build();
+  }
+
+  /** Returns the Kernel form of {@link #getInternalSchemaWithFieldIds()}. */
+  private StructType getKernelSchemaWithFieldIds(String fieldIdKey) {
+    StructType address =
+        new StructType()
+            .add(
+                "city",
+                StringType.STRING,
+                true,
+                FieldMetadata.builder().putLong(fieldIdKey, 3).build());
+    return new StructType()
+        .add(
+            "name", StringType.STRING, true, FieldMetadata.builder().putLong(fieldIdKey, 1).build())
+        .add("address", address, true, FieldMetadata.builder().putLong(fieldIdKey, 2).build());
   }
 
   private InternalSchema getInternalSchema() {

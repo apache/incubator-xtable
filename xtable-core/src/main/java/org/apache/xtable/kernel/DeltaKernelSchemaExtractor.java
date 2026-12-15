@@ -272,19 +272,39 @@ public class DeltaKernelSchemaExtractor {
   /**
    * Converts an InternalSchema to Delta Kernel StructType.
    *
+   * <p>The source's field ids go under {@link InternalSchema#XTABLE_FIELD_ID}. The tables this
+   * schema is for do not enable column mapping, and readers such as delta-rs reject a table that
+   * has {@code delta.columnMapping.id} in its schema without it.
+   *
    * @param internalSchema the internal schema representation
    * @return Delta Kernel StructType
    */
   public StructType fromInternalSchema(InternalSchema internalSchema) {
+    return fromInternalSchema(internalSchema, InternalSchema.XTABLE_FIELD_ID);
+  }
+
+  /**
+   * Converts an InternalSchema to the StructType that earlier versions wrote, with the source's
+   * field ids under {@code delta.columnMapping.id}. Only use it to recognize the schema of a table
+   * that one of those versions created.
+   *
+   * @param internalSchema the internal schema representation
+   * @return Delta Kernel StructType
+   */
+  StructType fromInternalSchemaWithColumnMappingIds(InternalSchema internalSchema) {
+    return fromInternalSchema(internalSchema, DELTA_COLUMN_MAPPING_ID);
+  }
+
+  private StructType fromInternalSchema(InternalSchema internalSchema, String fieldIdKey) {
     List<StructField> fields =
         internalSchema.getFields().stream()
             .map(
                 field ->
                     new StructField(
                         field.getName(),
-                        convertFieldType(field),
+                        convertFieldType(field, fieldIdKey),
                         field.getSchema().isNullable(),
-                        getFieldMetadata(field)))
+                        getFieldMetadata(field, fieldIdKey)))
             .collect(CustomCollectors.toList(internalSchema.getFields().size()));
     return new StructType(fields);
   }
@@ -293,9 +313,10 @@ public class DeltaKernelSchemaExtractor {
    * Converts an InternalField to Delta Kernel DataType.
    *
    * @param field the internal field
+   * @param fieldIdKey the metadata key for the field ids of nested structs
    * @return Delta Kernel DataType
    */
-  private DataType convertFieldType(InternalField field) {
+  private DataType convertFieldType(InternalField field, String fieldIdKey) {
     switch (field.getSchema().getDataType()) {
       case STRING:
       case ENUM:
@@ -340,7 +361,7 @@ public class DeltaKernelSchemaExtractor {
         int scale = ((Number) scaleObj).intValue();
         return new DecimalType(precision, scale);
       case RECORD:
-        return fromInternalSchema(field.getSchema());
+        return fromInternalSchema(field.getSchema(), fieldIdKey);
       case MAP:
         InternalField key =
             field.getSchema().getFields().stream()
@@ -357,7 +378,9 @@ public class DeltaKernelSchemaExtractor {
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("Invalid map schema"));
         return new MapType(
-            convertFieldType(key), convertFieldType(value), value.getSchema().isNullable());
+            convertFieldType(key, fieldIdKey),
+            convertFieldType(value, fieldIdKey),
+            value.getSchema().isNullable());
       case LIST:
         InternalField element =
             field.getSchema().getFields().stream()
@@ -367,7 +390,8 @@ public class DeltaKernelSchemaExtractor {
                             arrayField.getName()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("Invalid array schema"));
-        return new ArrayType(convertFieldType(element), element.getSchema().isNullable());
+        return new ArrayType(
+            convertFieldType(element, fieldIdKey), element.getSchema().isNullable());
       default:
         throw new NotSupportedException("Unsupported type: " + field.getSchema().getDataType());
     }
@@ -377,14 +401,16 @@ public class DeltaKernelSchemaExtractor {
    * Creates Delta Kernel FieldMetadata from InternalField.
    *
    * @param field the internal field
+   * @param fieldIdKey the metadata key for the field id
    * @return Delta Kernel FieldMetadata
    */
-  private FieldMetadata getFieldMetadata(InternalField field) {
+  private FieldMetadata getFieldMetadata(InternalField field, String fieldIdKey) {
     FieldMetadata.Builder metadataBuilder = FieldMetadata.builder();
 
-    // Propagate column mapping ID to maintain Delta column mapping
+    // Keep the source's field id, so that syncSchema can tell a column that was dropped and added
+    // back under the same name from one that did not change
     if (field.getFieldId() != null) {
-      metadataBuilder.putLong(DELTA_COLUMN_MAPPING_ID, field.getFieldId().longValue());
+      metadataBuilder.putLong(fieldIdKey, field.getFieldId().longValue());
     }
 
     InternalSchema schema = field.getSchema();

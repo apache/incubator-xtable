@@ -251,7 +251,12 @@ public class DeltaKernelConversionTarget implements ConversionTarget {
       // since it is only overwritten by the setLatestSchema() call below.
       StructType existingSchema = transactionState.getLatestSchema();
       StructType newSchema = schemaExtractor.fromInternalSchema(schema);
-      if (!newSchema.equals(existingSchema)) {
+      // A table created by an earlier version has the field ids under delta.columnMapping.id. The
+      // Kernel cannot rewrite the schema of an existing table, so that table keeps its schema.
+      if (!newSchema.equals(existingSchema)
+          && !schemaExtractor
+              .fromInternalSchemaWithColumnMappingIds(schema)
+              .equals(existingSchema)) {
         // LIMITATION: Delta Kernel 4.0.0's TransactionBuilder.withSchema() only takes effect for
         // CREATE_TABLE operations (see commitTransaction() below), so there is no supported way
         // to commit an evolved schema for an existing table today. Committing anyway would write
