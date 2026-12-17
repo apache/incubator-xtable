@@ -106,8 +106,12 @@ public class PaimonDataFileExtractor {
   }
 
   /**
-   * Maps the format of a Paimon data file, which the {@code file.format} table option sets when the
-   * file is written, to the internal file format.
+   * Maps the format of a Paimon data file to the internal file format.
+   *
+   * @param paimonFileFormat the format of the data file as Paimon records it, set by the {@code
+   *     file.format} table option when the file is written
+   * @return the matching internal file format
+   * @throws NotSupportedException if the format is not Parquet, ORC or Avro
    */
   static FileFormat toFileFormat(String paimonFileFormat) {
     switch (paimonFileFormat.toLowerCase(Locale.ROOT)) {
