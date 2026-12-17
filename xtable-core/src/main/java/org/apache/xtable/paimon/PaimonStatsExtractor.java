@@ -119,8 +119,6 @@ public class PaimonStatsExtractor {
       columnStats.add(
           ColumnStat.builder()
               .field(field)
-              // a column without bounds, such as one that is null in every row of the file, gets a
-              // range with null bounds like in the other sources, which the targets leave out
               .range(Range.vector(min, max))
               .numNulls(nullCount)
               .numValues(rowCount)

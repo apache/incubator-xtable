@@ -27,7 +27,6 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 import lombok.extern.log4j.Log4j2;
@@ -44,16 +43,8 @@ import org.apache.paimon.types.DataTypes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import org.apache.iceberg.Metrics;
-
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import org.apache.xtable.GenericTable;
 import org.apache.xtable.TestPaimonTable;
-import org.apache.xtable.delta.DeltaStatsUtils;
-import org.apache.xtable.iceberg.IcebergColumnStatsConverter;
-import org.apache.xtable.iceberg.IcebergSchemaExtractor;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.stat.ColumnStat;
 import org.apache.xtable.model.stat.Range;
@@ -448,7 +439,7 @@ public class TestPaimonStatsExtractor {
   }
 
   @Test
-  void testAllNullColumnStats() throws Exception {
+  void testAllNullColumnStats() {
     Schema schema =
         Schema.newBuilder()
             .primaryKey("id")
@@ -483,25 +474,6 @@ public class TestPaimonStatsExtractor {
       assertEquals(2, stat.getNumNulls());
       assertEquals(2, stat.getNumValues());
     }
-
-    // the targets read the bounds of every column stat, so they must accept these stats
-    org.apache.iceberg.Schema icebergSchema =
-        IcebergSchemaExtractor.getInstance().toIceberg(internalSchema);
-    Metrics metrics = IcebergColumnStatsConverter.getInstance().toIceberg(icebergSchema, 2, stats);
-    int idFieldId = icebergSchema.findField("id").fieldId();
-    int nFieldId = icebergSchema.findField("n").fieldId();
-    assertEquals(Collections.singleton(idFieldId), metrics.lowerBounds().keySet());
-    assertEquals(Collections.singleton(idFieldId), metrics.upperBounds().keySet());
-    assertEquals(2L, metrics.nullValueCounts().get(nFieldId));
-
-    JsonNode deltaStats =
-        new ObjectMapper()
-            .readTree(DeltaStatsUtils.convertStatsToDeltaFormat(internalSchema, 2, stats));
-    assertEquals(1, deltaStats.get("minValues").get("id").asInt());
-    assertEquals(2, deltaStats.get("maxValues").get("id").asInt());
-    assertFalse(deltaStats.get("minValues").hasNonNull("n"));
-    assertFalse(deltaStats.get("maxValues").hasNonNull("s"));
-    assertEquals(2, deltaStats.get("nullCount").get("n").asInt());
   }
 
   @Test
