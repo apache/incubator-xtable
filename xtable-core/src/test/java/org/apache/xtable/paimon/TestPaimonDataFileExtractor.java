@@ -21,21 +21,32 @@ package org.apache.xtable.paimon;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.paimon.Snapshot;
+import org.apache.paimon.data.BinaryString;
+import org.apache.paimon.data.GenericRow;
+import org.apache.paimon.schema.Schema;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.types.DataTypes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import org.apache.xtable.TestPaimonTable;
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.schema.InternalSchema;
+import org.apache.xtable.model.storage.FileFormat;
 import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.InternalFilesDiff;
 
@@ -239,6 +250,46 @@ public class TestPaimonDataFileExtractor {
     assertNotNull(filesDiff);
     assertNotNull(filesDiff.getFilesAdded());
     assertNotNull(filesDiff.getFilesRemoved());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"parquet,APACHE_PARQUET", "orc,APACHE_ORC", "avro,APACHE_AVRO"})
+  void testFileFormat(String paimonFileFormat, FileFormat expectedFileFormat) {
+    Schema paimonSchema =
+        Schema.newBuilder()
+            .column("id", DataTypes.INT())
+            .column("name", DataTypes.STRING())
+            .option("bucket", "1")
+            .option("bucket-key", "id")
+            .option("file.format", paimonFileFormat)
+            .build();
+    FileStoreTable table =
+        ((TestPaimonTable)
+                TestPaimonTable.createTable(
+                    "test_table", null, tempDir, new Configuration(), false, paimonSchema))
+            .getPaimonTable();
+    InternalSchema schema = schemaExtractor.toInternalSchema(table.schema());
+
+    TestPaimonTable.writeRows(
+        table, Collections.singletonList(GenericRow.of(1, BinaryString.fromString("a"))));
+    Snapshot snapshot = table.snapshotManager().latestSnapshot();
+
+    // both the snapshot sync and the incremental sync report the format of the file
+    List<InternalDataFile> dataFiles = extractor.toInternalDataFiles(table, snapshot, schema);
+    assertEquals(1, dataFiles.size());
+    assertTrue(dataFiles.get(0).getPhysicalPath().endsWith("." + paimonFileFormat));
+    assertEquals(expectedFileFormat, dataFiles.get(0).getFileFormat());
+    Set<InternalDataFile> addedFiles =
+        extractor
+            .extractFilesDiff(table, table.snapshotManager().earliestSnapshot(), schema)
+            .dataFilesAdded();
+    assertEquals(1, addedFiles.size());
+    addedFiles.forEach(file -> assertEquals(expectedFileFormat, file.getFileFormat()));
+  }
+
+  @Test
+  void testUnsupportedFileFormat() {
+    assertThrows(NotSupportedException.class, () -> PaimonDataFileExtractor.toFileFormat("csv"));
   }
 
   @Test
