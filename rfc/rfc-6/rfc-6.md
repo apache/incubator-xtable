@@ -175,9 +175,9 @@ vector. This is the main open question of the RFC.
 - Conversion is enabled per target by a property. The first sync that sees a vector upgrades the
   protocol to reader version 3 and writer version 7 with the `deletionVectors` feature and sets
   `delta.enableDeletionVectors=true`, which the protocol requires before a writer adds vectors.
-  Both targets drop the property on their next sync today (measured with `DeltaConversionTarget`
-  and `DeltaKernelConversionTarget`; the protocol stays at 3 and 7), so both add it in
-  `getConfigurationsForDeltaSync` on every commit. Kernel 4.0 accepts it through
+  `DeltaConversionTarget` drops the property on its next sync today, because it rebuilds the
+  configuration on every commit (the protocol stays at 3 and 7); #1078 makes it keep the existing
+  properties. `DeltaKernelConversionTarget` keeps it. Kernel 4.0 accepts it through
   `withTableProperties` and upgrades the protocol itself. Tables without vectors stay at 1 and 4.
 - Both `applySnapshot` methods treat a file whose path matches but whose vector differs as
   changed: the target entry is removed and the file is added with the new descriptor.
