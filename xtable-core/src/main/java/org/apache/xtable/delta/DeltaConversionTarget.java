@@ -76,6 +76,7 @@ public class DeltaConversionTarget implements ConversionTarget {
   private static final int MIN_READER_VERSION = 1;
   // gets access to generated columns.
   private static final int MIN_WRITER_VERSION = 4;
+  private static final String COLUMN_MAPPING_PROPERTY_PREFIX = "delta.columnMapping.";
 
   private DeltaLog deltaLog;
   private DeltaSchemaExtractor schemaExtractor;
@@ -328,7 +329,18 @@ public class DeltaConversionTarget implements ConversionTarget {
     }
 
     private Map<String, String> getConfigurationsForDeltaSync() {
+      // Keep the properties already on the target, such as ones set with ALTER TABLE, since the
+      // Metadata action replaces the whole configuration. Column mapping is left out: the synced
+      // schema has no physical names, so Delta would assign new ones and the existing files would
+      // read as NULL.
       Map<String, String> configMap = new HashMap<>();
+      JavaConverters.mapAsJavaMap(transaction.snapshot().metadata().configuration())
+          .forEach(
+              (key, value) -> {
+                if (!key.startsWith(COLUMN_MAPPING_PROPERTY_PREFIX)) {
+                  configMap.put(key, value);
+                }
+              });
       configMap.put(
           DeltaConfigs.MIN_READER_VERSION().key(),
           String.valueOf(

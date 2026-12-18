@@ -52,6 +52,7 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -65,6 +66,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import org.apache.spark.sql.delta.GeneratedColumn;
 
+import scala.Option;
 import scala.collection.JavaConverters;
 import scala.collection.Seq;
 
@@ -464,6 +466,81 @@ public class TestDeltaSync {
     TableFormatSync.getInstance()
         .syncSnapshot(Collections.singletonList(conversionTarget), snapshot2);
     validateDeltaTableUsingSpark(basePath, new HashSet<>(Arrays.asList(dataFile2, dataFile3)));
+  }
+
+  @Test
+  public void testTablePropertiesSetOnTargetAreKept() throws Exception {
+    InternalSchema schema = getInternalSchema();
+    InternalTable table = getInternalTable(tableName, basePath, schema, null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+
+    TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget), buildSnapshot(table, "0", dataFile1));
+    sparkSession.sql(
+        "ALTER TABLE delta.`"
+            + basePath
+            + "` SET TBLPROPERTIES ('delta.checkpointInterval' = '5',"
+            + " 'delta.enableDeletionVectors' = 'true')");
+    TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget),
+            buildSnapshot(table, "1", dataFile1, dataFile2));
+
+    Map<String, String> properties =
+        sparkSession.sql("SHOW TBLPROPERTIES delta.`" + basePath + "`").collectAsList().stream()
+            .collect(Collectors.toMap(row -> row.getString(0), row -> row.getString(1)));
+    assertEquals("5", properties.get("delta.checkpointInterval"));
+    assertEquals("true", properties.get("delta.enableDeletionVectors"));
+    assertEquals("interval 1 hours", properties.get("delta.logRetentionDuration"));
+    assertTrue(properties.containsKey(TableSyncMetadata.XTABLE_METADATA));
+    assertEquals(
+        2L,
+        sparkSession
+            .sql("DESCRIBE DETAIL delta.`" + basePath + "`")
+            .select("numFiles")
+            .first()
+            .getLong(0));
+  }
+
+  @Test
+  public void testColumnMappingSetOnTargetIsNotKept() throws Exception {
+    InternalSchema schema = getInternalSchema();
+    InternalTable table = getInternalTable(tableName, basePath, schema, null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+
+    TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget), buildSnapshot(table, "0", dataFile1));
+    sparkSession.sql(
+        "ALTER TABLE delta.`"
+            + basePath
+            + "` SET TBLPROPERTIES ('delta.minReaderVersion' = '2',"
+            + " 'delta.minWriterVersion' = '5', 'delta.columnMapping.mode' = 'name')");
+    TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget),
+            buildSnapshot(table, "1", dataFile1, dataFile2));
+
+    // Delta refuses to turn column mapping off, so the sync fails instead of giving the columns
+    // new physical names that the existing files do not have.
+    StructType targetSchema =
+        org.apache.spark.sql.delta.DeltaLog.forTable(sparkSession, basePath.toString())
+            .update(false, Option.empty())
+            .metadata()
+            .schema();
+    assertEquals(
+        "long_field",
+        targetSchema.apply("long_field").metadata().getString("delta.columnMapping.physicalName"));
+    assertEquals(
+        1L,
+        sparkSession
+            .sql("DESCRIBE DETAIL delta.`" + basePath + "`")
+            .select("numFiles")
+            .first()
+            .getLong(0));
   }
 
   private static Stream<Arguments> timestampPartitionTestingArgs() {
