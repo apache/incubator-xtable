@@ -98,6 +98,8 @@ import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.InternalFile;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
+import org.apache.xtable.model.sync.SyncResult;
+import org.apache.xtable.model.sync.SyncStatusCode;
 import org.apache.xtable.schema.SchemaFieldFinder;
 import org.apache.xtable.spi.sync.TableFormatSync;
 
@@ -464,6 +466,42 @@ public class TestDeltaSync {
     TableFormatSync.getInstance()
         .syncSnapshot(Collections.singletonList(conversionTarget), snapshot2);
     validateDeltaTableUsingSpark(basePath, new HashSet<>(Arrays.asList(dataFile2, dataFile3)));
+  }
+
+  @Test
+  public void testTimestampNtzColumnAddedToExistingTable() {
+    InternalTable table1 =
+        getInternalTable(tableName, basePath, getInternalSchema(), null, LAST_COMMIT_TIME);
+    InternalTable table2 =
+        getInternalTable(
+            tableName, basePath, getInternalSchemaWithTimestampNtz(), null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+
+    TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget), buildSnapshot(table1, "0", dataFile1));
+    // the second sync with the new column checks the upgraded table keeps syncing
+    for (String sourceIdentifier : Arrays.asList("1", "2")) {
+      Map<String, SyncResult> results =
+          TableFormatSync.getInstance()
+              .syncSnapshot(
+                  Collections.singletonList(conversionTarget),
+                  buildSnapshot(table2, sourceIdentifier, dataFile1, dataFile2));
+      assertEquals(
+          SyncStatusCode.SUCCESS,
+          results.get(TableFormat.DELTA).getTableFormatSyncStatus().getStatusCode(),
+          results.toString());
+    }
+    assertEquals(
+        DataTypes.TimestampNTZType,
+        sparkSession
+            .read()
+            .format("delta")
+            .load(basePath.toString())
+            .schema()
+            .apply("timestamp_ntz_field")
+            .dataType());
   }
 
   private static Stream<Arguments> timestampPartitionTestingArgs() {
