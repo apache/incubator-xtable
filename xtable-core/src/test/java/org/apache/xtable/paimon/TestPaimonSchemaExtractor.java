@@ -39,6 +39,7 @@ import org.apache.paimon.types.DecimalType;
 import org.apache.paimon.types.DoubleType;
 import org.apache.paimon.types.FloatType;
 import org.apache.paimon.types.IntType;
+import org.apache.paimon.types.LocalZonedTimestampType;
 import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.types.SmallIntType;
@@ -289,6 +290,34 @@ public class TestPaimonSchemaExtractor {
             .schema(
                 InternalSchema.builder()
                     .name("TIMESTAMP(" + precision + ")")
+                    .dataType(InternalType.TIMESTAMP_NTZ)
+                    .isNullable(true)
+                    .metadata(timestampMetadata)
+                    .build())
+            .defaultValue(InternalField.Constants.NULL_DEFAULT_VALUE)
+            .build();
+    assertField(paimonField, expectedField);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {3, 6})
+  void testLocalZonedTimestampField(int precision) {
+    DataField paimonField =
+        new DataField(10, "timestamp_ltz_field", new LocalZonedTimestampType(precision));
+
+    Map<InternalSchema.MetadataKey, Object> timestampMetadata =
+        Collections.singletonMap(
+            InternalSchema.MetadataKey.TIMESTAMP_PRECISION,
+            precision == 3
+                ? InternalSchema.MetadataValue.MILLIS
+                : InternalSchema.MetadataValue.MICROS);
+    InternalField expectedField =
+        InternalField.builder()
+            .name("timestamp_ltz_field")
+            .fieldId(10)
+            .schema(
+                InternalSchema.builder()
+                    .name("TIMESTAMP(" + precision + ") WITH LOCAL TIME ZONE")
                     .dataType(InternalType.TIMESTAMP)
                     .isNullable(true)
                     .metadata(timestampMetadata)

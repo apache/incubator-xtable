@@ -21,6 +21,7 @@ package org.apache.xtable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -53,6 +54,7 @@ import org.apache.paimon.types.DoubleType;
 import org.apache.paimon.types.IntType;
 import org.apache.paimon.types.LocalZonedTimestampType;
 import org.apache.paimon.types.RowKind;
+import org.apache.paimon.types.TimestampType;
 import org.apache.paimon.types.VarCharType;
 import org.apache.paimon.utils.ParameterUtils;
 
@@ -171,6 +173,8 @@ public class TestPaimonTable implements GenericTable<GenericRow, String> {
         rowValues.add(BinaryString.fromString(field.name() + "_" + rowIdx + "_" + i));
       } else if (field.type() instanceof LocalZonedTimestampType) {
         rowValues.add(Timestamp.fromEpochMillis(System.currentTimeMillis()));
+      } else if (field.type() instanceof TimestampType) {
+        rowValues.add(Timestamp.fromLocalDateTime(LocalDateTime.of(2024, 1, 1, 10, 0, rowIdx)));
       } else if (field.type() instanceof BooleanType) {
         rowValues.add(random.nextBoolean());
       } else {
