@@ -59,6 +59,8 @@ import java.util.stream.StreamSupport;
 import lombok.Builder;
 import lombok.Value;
 
+import org.apache.paimon.schema.Schema;
+import org.apache.paimon.types.DataTypes;
 import org.apache.spark.SparkConf;
 import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.sql.Dataset;
@@ -1130,6 +1132,31 @@ public class ITConversionController {
       table.insertRows(10);
       conversionController.sync(conversionConfig, conversionSourceProvider);
       checkDatasetEquivalence(HUDI, table, Collections.singletonList(ICEBERG), 50);
+    }
+  }
+
+  // Paimon writes TIMESTAMP, which has no time zone, as a local timestamp in Parquet.
+  @Test
+  public void testPaimonTimestampWithoutTimeZone() {
+    String tableName = getTableName();
+    Schema schema =
+        Schema.newBuilder()
+            .primaryKey("id")
+            .column("id", DataTypes.INT())
+            .column("ts_micros", DataTypes.TIMESTAMP(6))
+            .option("bucket", "1")
+            .option("bucket-key", "id")
+            .option("full-compaction.delta-commits", "1")
+            .build();
+    try (GenericTable table =
+        TestPaimonTable.createTable(
+            tableName, null, tempDir, jsc.hadoopConfiguration(), false, schema)) {
+      table.insertRows(10);
+      List<String> targetFormats = Arrays.asList(ICEBERG, DELTA);
+      ConversionConfig conversionConfig =
+          getTableSyncConfig(PAIMON, SyncMode.FULL, tableName, table, targetFormats, null, null);
+      conversionController.sync(conversionConfig, getConversionSourceProvider(PAIMON));
+      checkDatasetEquivalence(PAIMON, table, targetFormats, 10);
     }
   }
 

@@ -127,7 +127,10 @@ public class PaimonSchemaExtractor {
     } else if (type instanceof DateType) {
       internalType = InternalType.DATE;
     } else if (type instanceof TimestampType || type instanceof LocalZonedTimestampType) {
-      internalType = InternalType.TIMESTAMP;
+      // TIMESTAMP has no time zone and Paimon writes it as a local timestamp in Parquet, while
+      // TIMESTAMP WITH LOCAL TIME ZONE is an instant.
+      internalType =
+          type instanceof TimestampType ? InternalType.TIMESTAMP_NTZ : InternalType.TIMESTAMP;
       int precision;
       if (type instanceof TimestampType) {
         precision = ((TimestampType) type).getPrecision();
