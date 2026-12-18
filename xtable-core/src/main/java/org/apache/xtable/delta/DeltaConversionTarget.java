@@ -44,12 +44,15 @@ import org.apache.spark.sql.delta.DeltaLog;
 import org.apache.spark.sql.delta.DeltaOperations;
 import org.apache.spark.sql.delta.OptimisticTransaction;
 import org.apache.spark.sql.delta.Snapshot;
+import org.apache.spark.sql.delta.TimestampNTZTableFeature$;
 import org.apache.spark.sql.delta.actions.Action;
 import org.apache.spark.sql.delta.actions.AddFile;
 import org.apache.spark.sql.delta.actions.CommitInfo;
 import org.apache.spark.sql.delta.actions.Format;
 import org.apache.spark.sql.delta.actions.Metadata;
 import org.apache.spark.sql.delta.actions.RemoveFile;
+import org.apache.spark.sql.delta.actions.TableFeatureProtocolUtils;
+import org.apache.spark.sql.delta.schema.SchemaUtils;
 
 import scala.Option;
 import scala.Some;
@@ -337,6 +340,13 @@ public class DeltaConversionTarget implements ConversionTarget {
           DeltaConfigs.MIN_WRITER_VERSION().key(),
           String.valueOf(
               Math.max(deltaLog.snapshot().protocol().minWriterVersion(), MIN_WRITER_VERSION)));
+      if (SchemaUtils.checkForTimestampNTZColumnsRecursively(latestSchema)) {
+        // Delta adds the feature by itself only when it creates the table, so a column added to an
+        // existing table needs it set here.
+        configMap.put(
+            TableFeatureProtocolUtils.propertyKey(TimestampNTZTableFeature$.MODULE$),
+            TableFeatureProtocolUtils.FEATURE_PROP_SUPPORTED());
+      }
       configMap.put(TableSyncMetadata.XTABLE_METADATA, metadata.toJson());
       // Sets retention for the Delta Log, does not impact underlying files in the table
       configMap.put(
