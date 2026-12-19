@@ -82,4 +82,39 @@ public class TestIcebergSchemaSyncIdentifierReconcile {
         "stale identifier field must be cleared so the commit succeeds");
     assertTrue(table.schema().identifierFieldIds().isEmpty(), "no identifier fields expected");
   }
+
+  @Test
+  void identifierSetWideningIsReconciledOnExistingTable() {
+    // Existing table: only id is an identifier; k2 is a required, non-identifier column.
+    Schema current =
+        new Schema(
+            java.util.Arrays.asList(
+                Types.NestedField.required(1, "id", Types.LongType.get()),
+                Types.NestedField.required(2, "k2", Types.StringType.get())),
+            Collections.singleton(1));
+    // Source widens the record key to (id, k2) with no column add/drop/type change.
+    Schema latest =
+        new Schema(
+            java.util.Arrays.asList(
+                Types.NestedField.required(1, "id", Types.LongType.get()),
+                Types.NestedField.required(2, "k2", Types.StringType.get())),
+            new java.util.LinkedHashSet<>(java.util.Arrays.asList(1, 2)));
+
+    String location = tempDir.resolve("tbl-" + UUID.randomUUID()).toString();
+    Table table =
+        new HadoopTables(new Configuration())
+            .create(current, PartitionSpec.unpartitioned(), location);
+    assertEquals(Collections.singleton(1), table.schema().identifierFieldIds());
+
+    Transaction txn = table.newTransaction();
+    // On main this commits but silently keeps the identifier as [id]; the fix reconciles it.
+    schemaSync.sync(table.schema(), latest, txn);
+    txn.commitTransaction();
+
+    table.refresh();
+    assertEquals(
+        new java.util.HashSet<>(java.util.Arrays.asList(1, 2)),
+        table.schema().identifierFieldIds(),
+        "identifier set must widen to [id, k2] on the existing table");
+  }
 }
