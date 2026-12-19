@@ -77,6 +77,20 @@ public class DeltaKernelSchemaExtractor {
     return nestedIdPath == null ? null : nestedIdPath + "." + childName;
   }
 
+  /**
+   * Returns the field id under {@code delta.columnMapping.id}, or else under {@link
+   * InternalSchema#XTABLE_FIELD_ID} where this target keeps the source's field ids.
+   */
+  private static Integer getFieldId(FieldMetadata metadata) {
+    if (metadata.contains(DELTA_COLUMN_MAPPING_ID)) {
+      return metadata.getLong(DELTA_COLUMN_MAPPING_ID).intValue();
+    }
+    if (metadata.contains(InternalSchema.XTABLE_FIELD_ID)) {
+      return metadata.getLong(InternalSchema.XTABLE_FIELD_ID).intValue();
+    }
+    return null;
+  }
+
   private static Integer nestedFieldId(FieldMetadata nestedIds, String path) {
     if (nestedIds == null || path == null || !nestedIds.contains(path)) {
       return null;
@@ -147,11 +161,7 @@ public class DeltaKernelSchemaExtractor {
               .filter(field -> !field.getMetadata().contains(DELTA_GENERATION_EXPRESSION))
               .map(
                   field -> {
-                    Integer fieldId =
-                        field.getMetadata().contains(DELTA_COLUMN_MAPPING_ID)
-                            ? Long.valueOf(field.getMetadata().getLong(DELTA_COLUMN_MAPPING_ID))
-                                .intValue()
-                            : null;
+                    Integer fieldId = getFieldId(field.getMetadata());
                     String storageName =
                         field.getMetadata().contains(DELTA_COLUMN_MAPPING_NAME)
                             ? field.getMetadata().getString(DELTA_COLUMN_MAPPING_NAME)

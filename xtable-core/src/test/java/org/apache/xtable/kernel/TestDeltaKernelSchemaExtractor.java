@@ -1723,6 +1723,14 @@ public class TestDeltaKernelSchemaExtractor {
         extractor.fromInternalSchemaWithColumnMappingIds(internalSchema));
   }
 
+  @Test
+  public void testToInternalSchemaReadsXTableFieldIds() {
+    // The Delta source reads back what the Kernel target wrote, so the ids have to survive it.
+    assertEquals(
+        extractor.toInternalSchema(getSchemaWithFieldIds("delta.columnMapping.id")),
+        extractor.toInternalSchema(getSchemaWithFieldIds("xtableFieldId")));
+  }
+
   /** Returns a schema with a field id on every struct field, in each place a struct can nest. */
   private static StructType getSchemaWithFieldIds(String fieldIdKey) {
     return new StructType()
