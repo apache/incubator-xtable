@@ -95,7 +95,9 @@ import org.apache.xtable.model.stat.Range;
 import org.apache.xtable.model.storage.DataLayoutStrategy;
 import org.apache.xtable.model.storage.FileFormat;
 import org.apache.xtable.model.storage.InternalDataFile;
+import org.apache.xtable.model.storage.InternalDeletionVector;
 import org.apache.xtable.model.storage.InternalFile;
+import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
 import org.apache.xtable.schema.SchemaFieldFinder;
@@ -431,6 +433,65 @@ public class TestDeltaSync {
     Optional<String> unmappedTargetId = conversionTarget.getTargetCommitIdentifier("0");
     // The targetIdentifier is expected to not be found
     assertFalse(unmappedTargetId.isPresent());
+  }
+
+  @Test
+  public void testDeletionVectorsAreNotWritten() throws Exception {
+    // The Delta target does not write deletion vectors yet. A snapshot or diff that carries them
+    // must sync the data files only, without reading the deletion vectors.
+    InternalSchema schema = getInternalSchema();
+    InternalTable table = getInternalTable(tableName, basePath, schema, null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+    InternalDataFile dataFile3 = getDataFile(3, Collections.emptyList(), basePath);
+    // Delta Lake stores the deletion vectors of several data files in one file
+    InternalDeletionVector deletionVector1 = deletionVector(dataFile1, "deletion_vector_1.bin", 1);
+    InternalDeletionVector deletionVector2 = deletionVector(dataFile2, "deletion_vector_1.bin", 41);
+    InternalSnapshot snapshot =
+        InternalSnapshot.builder()
+            .table(table)
+            .partitionedDataFiles(
+                PartitionFileGroup.fromFiles(
+                    Arrays.asList(dataFile1, dataFile2),
+                    Arrays.asList(deletionVector1, deletionVector2)))
+            .sourceIdentifier("0")
+            .build();
+    TableFormatSync.getInstance()
+        .syncSnapshot(Collections.singletonList(conversionTarget), snapshot);
+    validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile1, dataFile2)), null);
+
+    InternalFilesDiff diff =
+        InternalFilesDiff.builder()
+            .fileAdded(dataFile3)
+            .fileAdded(deletionVector(dataFile2, "deletion_vector_2.bin", 1))
+            .fileAdded(deletionVector(dataFile3, "deletion_vector_2.bin", 41))
+            .fileRemoved(dataFile1)
+            .fileRemoved(deletionVector1)
+            .fileRemoved(deletionVector2)
+            .build();
+    conversionTarget.beginSync(table);
+    conversionTarget.syncMetadata(
+        TableSyncMetadata.of(table.getLatestCommitTime(), Collections.emptyList()));
+    conversionTarget.syncSchema(table.getReadSchema());
+    conversionTarget.syncPartitionSpec(table.getPartitioningFields());
+    conversionTarget.syncFilesForDiff(diff);
+    conversionTarget.completeSync();
+    validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile2, dataFile3)), null);
+  }
+
+  private InternalDeletionVector deletionVector(
+      InternalDataFile dataFile, String fileName, int offset) {
+    return InternalDeletionVector.builder()
+        .physicalPath(new org.apache.hadoop.fs.Path(basePath.resolve(fileName).toUri()).toString())
+        .fileSizeBytes(34)
+        .recordCount(2)
+        .dataFilePath(dataFile.getPhysicalPath())
+        .sourceIdentifier("u" + fileName + "@" + offset)
+        .ordinalsSupplier(
+            () -> {
+              throw new AssertionError("the target must not read deletion vectors");
+            })
+        .build();
   }
 
   @Test

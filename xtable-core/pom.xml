@@ -79,6 +79,13 @@
             <artifactId>hudi-common</artifactId>
             <scope>provided</scope>
         </dependency>
+        <!-- Decodes Delta deletion vectors. Provided at runtime by Spark, Hudi and the utilities bundle. -->
+        <dependency>
+            <groupId>org.roaringbitmap</groupId>
+            <artifactId>RoaringBitmap</artifactId>
+            <version>${roaringbitmap.version}</version>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>org.apache.hudi</groupId>
             <artifactId>hudi-java-client</artifactId>

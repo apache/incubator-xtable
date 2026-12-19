@@ -84,4 +84,27 @@ public class InternalFilesDiff extends FilesDiff<InternalFile, InternalFile> {
             .collect(Collectors.toSet());
     return result;
   }
+
+  /**
+   * Filters files of type {@link InternalDeletionVector} from the list of files added to the source
+   * table and returns the list. These are the deletion vectors that are new in the source.
+   */
+  public Set<InternalDeletionVector> deletionVectorsAdded() {
+    return getFilesAdded().stream()
+        .filter(InternalDeletionVector.class::isInstance)
+        .map(file -> (InternalDeletionVector) file)
+        .collect(Collectors.toSet());
+  }
+
+  /**
+   * Filters files of type {@link InternalDeletionVector} from the list of files removed from the
+   * source table and returns the list. These are the deletion vectors that the source no longer
+   * applies, because their data file was removed or because a newer deletion vector replaced them.
+   */
+  public Set<InternalDeletionVector> deletionVectorsRemoved() {
+    return getFilesRemoved().stream()
+        .filter(InternalDeletionVector.class::isInstance)
+        .map(file -> (InternalDeletionVector) file)
+        .collect(Collectors.toSet());
+  }
 }

@@ -56,6 +56,7 @@ import org.apache.xtable.model.TableChange;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.storage.FileFormat;
 import org.apache.xtable.model.storage.InternalDataFile;
+import org.apache.xtable.model.storage.InternalDeletionVector;
 import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.spi.extractor.ConversionSource;
@@ -136,17 +137,19 @@ public class DeltaConversionSource implements ConversionSource<Long> {
           actionsConverter.convertToFileFormat(snapshotAtVersion.metadata().format().provider());
     }
 
-    // All 3 of the following data structures use data file's absolute path as the key
+    // All 4 of the following data structures use data file's absolute path as the key
     Map<String, InternalDataFile> addedFiles = new HashMap<>();
     Map<String, InternalDataFile> removedFiles = new HashMap<>();
-    // Set of data file paths for which deletion vectors exists.
-    Set<String> deletionVectors = new HashSet<>();
+    // Deletion vectors of added files, and the retired deletion vectors of removed files
+    Map<String, InternalDeletionVector> addedDeletionVectors = new HashMap<>();
+    Map<String, InternalDeletionVector> removedDeletionVectors = new HashMap<>();
 
     for (Action action : actionsForVersion) {
       if (action instanceof AddFile) {
+        AddFile addFile = (AddFile) action;
         InternalDataFile dataFile =
             actionsConverter.convertAddActionToInternalDataFile(
-                (AddFile) action,
+                addFile,
                 tableBasePath,
                 fileFormat,
                 tableAtVersion.getPartitioningFields(),
@@ -155,44 +158,66 @@ public class DeltaConversionSource implements ConversionSource<Long> {
                 DeltaPartitionExtractor.getInstance(),
                 DeltaStatsExtractor.getInstance());
         addedFiles.put(dataFile.getPhysicalPath(), dataFile);
-        String deleteVectorPath =
-            actionsConverter.extractDeletionVectorFile(tableBasePath, (AddFile) action);
-        if (deleteVectorPath != null) {
-          deletionVectors.add(deleteVectorPath);
+        InternalDeletionVector deletionVector =
+            actionsConverter.extractDeletionVector(
+                addFile,
+                deltaLog,
+                tableAtVersion.getPartitioningFields(),
+                DeltaPartitionExtractor.getInstance());
+        if (deletionVector != null) {
+          addedDeletionVectors.put(deletionVector.getDataFilePath(), deletionVector);
         }
       } else if (action instanceof RemoveFile) {
+        RemoveFile removeFile = (RemoveFile) action;
         InternalDataFile dataFile =
             actionsConverter.convertRemoveActionToInternalDataFile(
-                (RemoveFile) action,
+                removeFile,
                 tableBasePath,
                 fileFormat,
                 tableAtVersion.getPartitioningFields(),
                 DeltaPartitionExtractor.getInstance());
         removedFiles.put(dataFile.getPhysicalPath(), dataFile);
+        InternalDeletionVector deletionVector =
+            actionsConverter.extractDeletionVector(
+                removeFile,
+                deltaLog,
+                tableAtVersion.getPartitioningFields(),
+                DeltaPartitionExtractor.getInstance());
+        if (deletionVector != null) {
+          removedDeletionVectors.put(deletionVector.getDataFilePath(), deletionVector);
+        }
       }
     }
 
-    // In Delta Lake if delete vector information is added for an existing data file, as a result of
-    // a delete operation, then a new RemoveFile action is added to the commit log to remove the old
-    // entry which is replaced by a new entry, AddFile with delete vector information. Since the
-    // same data file is removed and added, we need to remove it from the added and removed file
-    // maps which are used to track actual added and removed data files.
-    for (String deletionVector : deletionVectors) {
-      // validate that a Remove action is also added for the data file
-      if (removedFiles.containsKey(deletionVector)) {
-        addedFiles.remove(deletionVector);
-        removedFiles.remove(deletionVector);
-      } else {
-        log.warn(
-            "No Remove action found for the data file for which deletion vector is added {}. This is unexpected.",
-            deletionVector);
+    // In Delta Lake, a commit that changes the deletion vector of a data file without rewriting the
+    // file removes the file and adds it again with the new deletion vector. A DELETE does this, and
+    // so does a RESTORE to a version with another deletion vector or none. The data file does not
+    // change, so the Remove and Add pair is dropped from the data files. Only the deletion vectors
+    // are kept, the new one as added and the retired one as removed. An Add with a deletion vector
+    // and no Remove for the same path is a real addition, for example when RESTORE brings back a
+    // compacted file.
+    Set<String> dataFilesWithDeletionVectors = new HashSet<>(addedDeletionVectors.keySet());
+    dataFilesWithDeletionVectors.addAll(removedDeletionVectors.keySet());
+    for (String dataFileForDeletionVector : dataFilesWithDeletionVectors) {
+      if (addedFiles.containsKey(dataFileForDeletionVector)
+          && removedFiles.containsKey(dataFileForDeletionVector)) {
+        addedFiles.remove(dataFileForDeletionVector);
+        removedFiles.remove(dataFileForDeletionVector);
+        // the same deletion vector removed and added again is no change
+        InternalDeletionVector added = addedDeletionVectors.get(dataFileForDeletionVector);
+        if (added != null && added.equals(removedDeletionVectors.get(dataFileForDeletionVector))) {
+          addedDeletionVectors.remove(dataFileForDeletionVector);
+          removedDeletionVectors.remove(dataFileForDeletionVector);
+        }
       }
     }
 
     InternalFilesDiff internalFilesDiff =
         InternalFilesDiff.builder()
             .filesAdded(addedFiles.values())
+            .filesAdded(addedDeletionVectors.values())
             .filesRemoved(removedFiles.values())
+            .filesRemoved(removedDeletionVectors.values())
             .build();
     return TableChange.builder()
         .tableAsOfChange(tableAtVersion)
@@ -291,10 +316,13 @@ public class DeltaConversionSource implements ConversionSource<Long> {
   }
 
   private List<PartitionFileGroup> getInternalDataFiles(Snapshot snapshot, InternalSchema schema) {
-    try (DataFileIterator fileIterator = dataFileExtractor.iterator(snapshot, schema)) {
+    // the deletion vectors are collected in the same pass over the snapshot's files
+    List<InternalDeletionVector> deletionVectors = new ArrayList<>();
+    try (DataFileIterator fileIterator =
+        dataFileExtractor.iterator(snapshot, schema, deletionVectors::add)) {
       List<InternalDataFile> dataFiles = new ArrayList<>();
       fileIterator.forEachRemaining(dataFiles::add);
-      return PartitionFileGroup.fromFiles(dataFiles);
+      return PartitionFileGroup.fromFiles(dataFiles, deletionVectors);
     } catch (Exception e) {
       throw new ReadException("Failed to iterate through Delta data files", e);
     }
