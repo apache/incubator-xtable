@@ -865,6 +865,39 @@ public class TestDeltaSchemaExtractor {
   }
 
   @Test
+  public void testXTableFieldIdsInDeltaSchema() {
+    // The Delta Kernel target keeps the source's field ids under xtableFieldId.
+    StructType structType =
+        new StructType()
+            .add("id", DataTypes.LongType, false, Metadata.fromJson("{\"xtableFieldId\": 1}"))
+            .add(
+                "address",
+                new StructType()
+                    .add(
+                        "city",
+                        DataTypes.StringType,
+                        true,
+                        Metadata.fromJson("{\"xtableFieldId\": 3}")),
+                true,
+                Metadata.fromJson("{\"xtableFieldId\": 2}"))
+            .add(
+                "both",
+                DataTypes.StringType,
+                true,
+                Metadata.fromJson(
+                    "{\"delta.columnMapping.id\": 4, \"delta.columnMapping.physicalName\": \"col-both\","
+                        + " \"xtableFieldId\": 9}"));
+
+    InternalSchema internalSchema = DeltaSchemaExtractor.getInstance().toInternalSchema(structType);
+
+    Assertions.assertEquals(1, fieldId(internalSchema, "id"));
+    Assertions.assertEquals(2, fieldId(internalSchema, "address"));
+    Assertions.assertEquals(3, fieldId(internalSchema, "address", "city"));
+    // The column mapping id comes first when a field has both.
+    Assertions.assertEquals(4, fieldId(internalSchema, "both"));
+  }
+
+  @Test
   public void testNestedFieldIdsForComplexCollectionChildren() {
     // Delta keys the nested ids by the path the child takes in the parquet file, relative to the
     // nearest parent struct field's physical name, so a collection nested in a collection adds to
