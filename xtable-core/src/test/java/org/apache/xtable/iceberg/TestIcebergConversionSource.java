@@ -236,6 +236,48 @@ class TestIcebergConversionSource {
   }
 
   @Test
+  void testGetCurrentSnapshotAfterPartitionSpecEvolution(@TempDir Path workingDir)
+      throws IOException {
+    // 5 files written with the original spec (identity on cs_sold_date_sk)
+    Table catalogSales = createTestTableWithData(workingDir.toString());
+    // evolve the spec and write one more file with the new spec
+    catalogSales.updateSpec().addField(Expressions.bucket("cs_order_number", 4)).commit();
+    PartitionSpec evolvedSpec = catalogSales.spec();
+    assertEquals(2, evolvedSpec.fields().size());
+    PartitionData evolvedPartition = new PartitionData(evolvedSpec.partitionType());
+    evolvedPartition.set(0, 5);
+    evolvedPartition.set(1, 2);
+    String dataFilePath =
+        String.join("/", catalogSales.location(), "data", UUID.randomUUID() + ".parquet");
+    DataFile evolvedFile =
+        DataFiles.builder(evolvedSpec)
+            .withPath(dataFilePath)
+            .withFormat("PARQUET")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .withPartition(evolvedPartition)
+            .build();
+    catalogSales.newAppend().appendFile(evolvedFile).commit();
+
+    IcebergConversionSource conversionSource = getIcebergConversionSource(catalogSales);
+    InternalSnapshot internalSnapshot = conversionSource.getCurrentSnapshot();
+
+    List<InternalDataFile> dataFiles =
+        internalSnapshot.getPartitionedDataFiles().stream()
+            .flatMap(group -> group.getDataFiles().stream())
+            .collect(Collectors.toList());
+    assertEquals(6, dataFiles.size());
+    for (InternalDataFile dataFile : dataFiles) {
+      // files keep the partition values of the spec they were written with
+      int expectedValues = dataFile.getPhysicalPath().endsWith(dataFilePath) ? 2 : 1;
+      assertEquals(expectedValues, dataFile.getPartitionValues().size());
+      assertEquals(
+          "cs_sold_date_sk",
+          dataFile.getPartitionValues().get(0).getPartitionField().getSourceField().getName());
+    }
+  }
+
+  @Test
   void testGetCurrentSnapshotForEmptyTable(@TempDir Path workingDir) throws IOException {
     Table emptyTable = createTestCatalogTable(workingDir.toString());
     assertNull(emptyTable.currentSnapshot());
