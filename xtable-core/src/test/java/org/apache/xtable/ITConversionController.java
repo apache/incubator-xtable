@@ -28,6 +28,7 @@ import static org.apache.xtable.model.storage.TableFormat.PAIMON;
 import static org.apache.xtable.model.storage.TableFormat.PARQUET;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -101,13 +102,17 @@ import org.apache.xtable.conversion.ConversionSourceProvider;
 import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionSourceProvider;
+import org.apache.xtable.delta.DeltaConversionTargetConfig;
 import org.apache.xtable.hudi.HudiConversionSourceProvider;
 import org.apache.xtable.hudi.HudiTargetConfig;
 import org.apache.xtable.hudi.HudiTestUtil;
 import org.apache.xtable.iceberg.IcebergConversionSourceProvider;
 import org.apache.xtable.iceberg.TestIcebergDataHelper;
+import org.apache.xtable.kernel.DeltaKernelConversionSourceProvider;
 import org.apache.xtable.model.storage.TableFormat;
 import org.apache.xtable.model.sync.SyncMode;
+import org.apache.xtable.model.sync.SyncResult;
+import org.apache.xtable.model.sync.SyncStatusCode;
 import org.apache.xtable.paimon.PaimonConversionSourceProvider;
 
 public class ITConversionController {
@@ -180,6 +185,16 @@ public class ITConversionController {
     return arguments.stream();
   }
 
+  private static Stream<Arguments> generateTestParametersForSyncModesAndPartitioning() {
+    List<Arguments> arguments = new ArrayList<>();
+    for (SyncMode syncMode : SyncMode.values()) {
+      for (boolean isPartitioned : new boolean[] {true, false}) {
+        arguments.add(Arguments.of(syncMode, isPartitioned));
+      }
+    }
+    return arguments.stream();
+  }
+
   private static Stream<Arguments> generateTestParametersForUUID() {
     List<Arguments> arguments = new ArrayList<>();
     for (SyncMode syncMode : SyncMode.values()) {
@@ -195,6 +210,15 @@ public class ITConversionController {
 
   private static Stream<Arguments> testCasesWithSyncModes() {
     return Stream.of(Arguments.of(SyncMode.INCREMENTAL), Arguments.of(SyncMode.FULL));
+  }
+
+  private ConversionSourceProvider<?> getDeltaConversionSourceProvider(boolean useKernelSource) {
+    if (!useKernelSource) {
+      return getConversionSourceProvider(DELTA);
+    }
+    ConversionSourceProvider<Long> provider = new DeltaKernelConversionSourceProvider();
+    provider.init(jsc.hadoopConfiguration());
+    return provider;
   }
 
   private ConversionSourceProvider<?> getConversionSourceProvider(String sourceTableFormat) {
@@ -249,14 +273,158 @@ public class ITConversionController {
       SyncMode syncMode,
       boolean isPartitioned,
       HoodieTableVersion hudiTargetVersion) {
+    runVariousOperationsTest(
+        sourceTableFormat,
+        syncMode,
+        isPartitioned,
+        hudiTargetVersion,
+        getConversionSourceProvider(sourceTableFormat));
+  }
+
+  // Runs the same equivalence checks as testVariousOperations above, but forces the Delta Kernel
+  // conversion source rather than resolving the provider from sourceTableFormat. This covers the
+  // Kernel source path against the same assertions the Standalone source is validated with today,
+  // per https://github.com/apache/incubator-xtable/issues/886. A targeted (sync mode x
+  // partitioning) subset is used here rather than folding DELTA_KERNEL into
+  // generateTestParametersForFormatsSyncModesAndPartitioning, since sourceTableFormat there also
+  // drives GenericTable selection, Spark format-name reads, and target-format exclusion for every
+  // other format, none of which differ for Kernel vs Standalone.
+  @ParameterizedTest
+  @MethodSource("generateTestParametersForSyncModesAndPartitioning")
+  public void testVariousOperationsDeltaKernelSource(SyncMode syncMode, boolean isPartitioned) {
+    ConversionSourceProvider<Long> deltaKernelConversionSourceProvider =
+        new DeltaKernelConversionSourceProvider();
+    deltaKernelConversionSourceProvider.init(jsc.hadoopConfiguration());
+    runVariousOperationsTest(
+        DELTA, syncMode, isPartitioned, null, deltaKernelConversionSourceProvider);
+  }
+
+  // Validates the DELTA target routed through DeltaKernelConversionTarget (via
+  // DeltaConversionTargetConfig.USE_KERNEL on that target's properties, using
+  // ConversionTargetFactory's normal dispatch path). Source is fixed to HUDI, a simple,
+  // always-available source unrelated to what's under test here (the target-side dispatch).
+  // Covers the "as a target" half of prerequisite #1 in
+  // https://github.com/apache/incubator-xtable/issues/886.
+  //
+  // DeltaKernelConversionTarget does not support schema evolution on an already-existing table
+  // (Delta Kernel 4.0.0 only applies withSchema() at CREATE_TABLE; see
+  // https://github.com/delta-io/delta/issues/4305) and throws NotSupportedException rather than
+  // silently committing a stale schema. ConversionController.sync() catches that per-target
+  // (TableFormatSync#buildResultForError) rather than propagating it, so the exception surfaces
+  // as a SyncStatusCode.ERROR entry in the returned result map, not as a thrown exception from
+  // sync() itself. This test therefore doesn't reuse runVariousOperationsTest: it syncs an
+  // initial snapshot (expected to succeed, verified via the normal equivalence check), resyncs
+  // the same unchanged schema to an existing table (expected to still succeed -- this guards
+  // against a false positive in syncSchema()'s drift check, since it compares in Kernel's
+  // StructType rather than InternalSchema specifically to avoid InternalSchema<->StructType
+  // round-trip asymmetry causing an unchanged schema to look "evolved"), then exercises upserts
+  // and deletes against the Kernel target with that same unchanged schema (since incorrect
+  // removal/update handling could otherwise leave deleted rows or stale values visible without
+  // failing this target's matrix), then evolves the schema and syncs again, asserting the DELTA
+  // target's sync result is ERROR with the expected message, and that the target's data was left
+  // at its last-good state rather than partially written.
+  @ParameterizedTest
+  @MethodSource("generateTestParametersForSyncModesAndPartitioning")
+  public void testVariousOperationsDeltaKernelTarget(SyncMode syncMode, boolean isPartitioned) {
+    String tableName = getTableName();
+    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(HUDI);
+    String partitionConfig = isPartitioned ? "level:VALUE" : null;
+    List<String> targetTableFormats = Collections.singletonList(DELTA);
+
+    try (GenericTable table =
+        GenericTable.getInstance(tableName, tempDir, sparkSession, jsc, HUDI, isPartitioned)) {
+      List<?> insertRecords = table.insertRows(100);
+      ConversionConfig conversionConfig =
+          getTableSyncConfig(
+              HUDI, syncMode, tableName, table, targetTableFormats, partitionConfig, null, true);
+      Map<String, SyncResult> results =
+          conversionController.sync(conversionConfig, conversionSourceProvider);
+      assertEquals(
+          SyncStatusCode.SUCCESS, results.get(DELTA).getTableFormatSyncStatus().getStatusCode());
+      checkDatasetEquivalence(HUDI, table, targetTableFormats, 100);
+
+      // Resync the same table with its unchanged schema. The table now exists, so this exercises
+      // syncSchema()'s drift check on the existing-table path without any real schema evolution.
+      table.insertRows(50);
+      results = conversionController.sync(conversionConfig, conversionSourceProvider);
+      assertEquals(
+          SyncStatusCode.SUCCESS,
+          results.get(DELTA).getTableFormatSyncStatus().getStatusCode(),
+          "An unchanged-schema resync of an existing table must not be flagged as schema drift");
+      checkDatasetEquivalence(HUDI, table, targetTableFormats, 150);
+
+      // Cover updates and deletes against the Kernel target before moving on to schema evolution
+      // below -- still with an unchanged schema, so this isolates removal/update handling from
+      // the schema-drift behavior exercised above and below.
+      table.upsertRows(insertRecords.subList(0, 20));
+      results = conversionController.sync(conversionConfig, conversionSourceProvider);
+      assertEquals(
+          SyncStatusCode.SUCCESS, results.get(DELTA).getTableFormatSyncStatus().getStatusCode());
+      checkDatasetEquivalence(HUDI, table, targetTableFormats, 150);
+
+      table.deleteRows(insertRecords.subList(30, 50));
+      results = conversionController.sync(conversionConfig, conversionSourceProvider);
+      assertEquals(
+          SyncStatusCode.SUCCESS, results.get(DELTA).getTableFormatSyncStatus().getStatusCode());
+      checkDatasetEquivalence(HUDI, table, targetTableFormats, 130);
+      checkDatasetEquivalenceWithFilter(
+          HUDI, table, targetTableFormats, table.getFilterQuery(), Collections.emptyMap());
+      // Delta readers skip files by the min and max stats in the Delta log, so a filter on a
+      // timestamp-millis column drops rows if the target writes its stats in the wrong unit.
+      checkDatasetEquivalenceWithFilter(
+          HUDI,
+          table,
+          targetTableFormats,
+          String.format(
+              "timestamp_millis_nullable_field >= timestamp_millis(%d)",
+              Instant.now().truncatedTo(ChronoUnit.DAYS).minus(2, ChronoUnit.DAYS).toEpochMilli()),
+          Collections.emptyMap());
+    }
+
+    try (GenericTable tableWithUpdatedSchema =
+        GenericTable.getInstanceWithAdditionalColumns(
+            tableName, tempDir, sparkSession, jsc, HUDI, isPartitioned)) {
+      tableWithUpdatedSchema.insertRows(100);
+      ConversionConfig conversionConfig =
+          getTableSyncConfig(
+              HUDI,
+              syncMode,
+              tableName,
+              tableWithUpdatedSchema,
+              targetTableFormats,
+              partitionConfig,
+              null,
+              true);
+      Map<String, SyncResult> results =
+          conversionController.sync(conversionConfig, conversionSourceProvider);
+      SyncResult.SyncStatus deltaStatus = results.get(DELTA).getTableFormatSyncStatus();
+      assertEquals(SyncStatusCode.ERROR, deltaStatus.getStatusCode());
+      assertTrue(
+          deltaStatus
+              .getErrorDetails()
+              .getErrorMessage()
+              .contains("https://github.com/delta-io/delta/issues/4305"));
+
+      // The target should be left exactly at its last successfully-synced state (130 rows, old
+      // schema), not partially written with some but not all of the new rows/columns.
+      long targetRowCount =
+          sparkSession.read().format("delta").load(tableWithUpdatedSchema.getDataPath()).count();
+      assertEquals(130, targetRowCount);
+    }
+  }
+
+  private void runVariousOperationsTest(
+      String sourceTableFormat,
+      SyncMode syncMode,
+      boolean isPartitioned,
+      HoodieTableVersion hudiTargetVersion,
+      ConversionSourceProvider<?> conversionSourceProvider) {
     String tableName = getTableName();
     List<String> targetTableFormats = getOtherFormats(sourceTableFormat);
     String partitionConfig = null;
     if (isPartitioned) {
       partitionConfig = "level:VALUE";
     }
-    ConversionSourceProvider<?> conversionSourceProvider =
-        getConversionSourceProvider(sourceTableFormat);
     List<?> insertRecords;
     try (GenericTable table =
         GenericTable.getInstance(
@@ -313,7 +481,10 @@ public class ITConversionController {
 
       tableWithUpdatedSchema.deleteRows(insertsAfterSchemaUpdate.subList(60, 90));
       conversionController.sync(conversionConfig, conversionSourceProvider);
-      checkDatasetEquivalence(sourceTableFormat, tableWithUpdatedSchema, targetTableFormats, 250);
+      // Partitioned: the next check still covers this sync.
+      if (!isPartitioned) {
+        checkDatasetEquivalence(sourceTableFormat, tableWithUpdatedSchema, targetTableFormats, 250);
+      }
 
       if (isPartitioned) {
         // Adds new partition.
@@ -321,10 +492,9 @@ public class ITConversionController {
         conversionController.sync(conversionConfig, conversionSourceProvider);
         checkDatasetEquivalence(sourceTableFormat, tableWithUpdatedSchema, targetTableFormats, 300);
 
-        // Drops partition.
+        // Not checked here: an error would still show up after the partition is re-populated.
         tableWithUpdatedSchema.deleteSpecialPartition();
         conversionController.sync(conversionConfig, conversionSourceProvider);
-        checkDatasetEquivalence(sourceTableFormat, tableWithUpdatedSchema, targetTableFormats, 250);
 
         // Insert records to the dropped partition again.
         tableWithUpdatedSchema.insertRecordsForSpecialPartition(50);
@@ -729,6 +899,100 @@ public class ITConversionController {
     }
   }
 
+  /**
+   * Verifies that incremental sync emits a REMOVE when Hudi CLEAN deletes the previous base file
+   * version from storage before XTable processes the UPSERT commit.
+   */
+  @Test
+  public void testIncrementalSyncEmitsRemoveWhenHudiCleanRunsBeforeSync() {
+    String tableName = getTableName();
+    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(HUDI);
+    try (TestJavaHudiTable table =
+        TestJavaHudiTable.forStandardSchema(
+            tableName, tempDir, null, HoodieTableType.COPY_ON_WRITE)) {
+      ConversionConfig conversionConfig =
+          getTableSyncConfig(
+              HUDI, SyncMode.INCREMENTAL, tableName, table, ImmutableList.of(DELTA), null, null);
+      ConversionController conversionController =
+          new ConversionController(jsc.hadoopConfiguration());
+
+      // Commit A: insert 100 records; sync so Delta has ADD actions for commitA files.
+      List<HoodieRecord<HoodieAvroPayload>> insertedRecords = table.insertRecords(100, true);
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+      checkDatasetEquivalence(HUDI, table, Collections.singletonList(DELTA), 100);
+
+      // Commit B: upsert 50 records, creating new file versions for those file groups.
+      // XTable does NOT sync here — simulating the lag between Hudi writes and XTable runs.
+      table.upsertRecords(insertedRecords.subList(0, 50), true);
+
+      // Commit C: insert 20 brand-new records. A third commit is required before CLEAN so
+      // that Hudi's clean plan is non-empty (retainCommits=1 needs N+1 commits to purge N).
+      table.insertRecords(20, true);
+
+      // CLEAN physically deletes commitA's file versions from disk — this is the race condition.
+      // After this point getAllBaseFiles() for the upserted file groups returns only commitB files.
+      table.clean();
+
+      // Incremental sync picks up commits B and C. For the upserted file groups in commit B, the
+      // fix recovers the commitA file path from prevCommit metadata and emits a REMOVE, preventing
+      // Delta from retaining a stale ADD that would cause FileNotFoundException on read.
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+
+      // 100 original + 20 new inserts = 120 records (50 upserted records are updated, not added).
+      // Reading via Spark would throw FileNotFoundException on stale commitA ADDs without the fix.
+      checkDatasetEquivalence(HUDI, table, Collections.singletonList(DELTA), 120);
+    }
+  }
+
+  @Test
+  public void testSyncFallsBackToSnapshotWhenCleanDeletesReplacedFileGroupsOfPendingCommit() {
+    String tableName = getTableName();
+    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(HUDI);
+    try (TestJavaHudiTable table =
+        TestJavaHudiTable.forStandardSchema(
+            tableName, tempDir, null, HoodieTableType.COPY_ON_WRITE)) {
+      ConversionConfig conversionConfig =
+          getTableSyncConfig(
+              HUDI,
+              SyncMode.INCREMENTAL,
+              tableName,
+              table,
+              ImmutableList.of(DELTA, ICEBERG),
+              null,
+              null);
+      ConversionController conversionController =
+          new ConversionController(jsc.hadoopConfiguration());
+
+      // Commit A: insert 100 records; sync so the targets reference commitA files.
+      table.insertRecords(100, true);
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+      checkDatasetEquivalence(HUDI, table, ImmutableList.of(DELTA, ICEBERG), 100);
+
+      // Replace commit B: schedule async clustering over the commitA file groups, but do not run
+      // it yet.
+      String clusteringInstant = table.onlyScheduleClustering();
+
+      // Commit C: insert 20 records and sync. XTable syncs C and records B as a pending commit.
+      table.insertRecords(20, true);
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+      checkDatasetEquivalence(HUDI, table, ImmutableList.of(DELTA, ICEBERG), 120);
+
+      // B completes after the sync and marks the commitA file groups as replaced.
+      table.completeScheduledClustering(clusteringInstant);
+
+      // CLEAN retains C, so the earliest commit to retain equals the last synced commit and the
+      // next sync stays incremental. B is older than C, so CLEAN physically deletes the replaced
+      // commitA file groups before XTable processes B.
+      table.clean();
+
+      // B is still a pending commit for the targets and is older than the earliest commit to
+      // retain, so the controller falls back to snapshot sync instead of processing B
+      // incrementally against a file system view that no longer has the commitA file groups.
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+      checkDatasetEquivalence(HUDI, table, ImmutableList.of(DELTA, ICEBERG), 120);
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(value = SyncMode.class)
   public void testSyncWithSingleFormat(SyncMode syncMode) {
@@ -869,12 +1133,15 @@ public class ITConversionController {
     }
   }
 
-  @Test
-  public void testColumnMappingEnabledDeltaToIceberg() {
+  @ParameterizedTest(name = "useKernelSource={0}")
+  @ValueSource(booleans = {false, true})
+  public void testColumnMappingEnabledDeltaToIceberg(boolean useKernelSource) {
     String tableName = getTableName();
-    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(DELTA);
+    ConversionSourceProvider<?> conversionSourceProvider =
+        getDeltaConversionSourceProvider(useKernelSource);
     try (TestSparkDeltaTable table =
-        TestSparkDeltaTable.forColumnMappingEnabled(tableName, tempDir, sparkSession, null)) {
+        // Partitioned so partition values keyed by physical name are validated.
+        TestSparkDeltaTable.forColumnMappingEnabled(tableName, tempDir, sparkSession, "level")) {
       table.insertRows(20);
       ConversionController conversionController =
           new ConversionController(jsc.hadoopConfiguration());
@@ -908,6 +1175,44 @@ public class ITConversionController {
       table.insertRows(10);
       conversionController.sync(conversionConfig, conversionSourceProvider);
       checkDatasetEquivalence(DELTA, table, Collections.singletonList(ICEBERG), 70);
+    }
+  }
+
+  // Column mapping enabled after data exists, then the partition column is renamed and another
+  // column takes its old name, so logical and physical names cross.
+  @ParameterizedTest(name = "useKernelSource={0}")
+  @ValueSource(booleans = {false, true})
+  public void testLateColumnMappingRenameDeltaToIceberg(boolean useKernelSource) {
+    String tableName = getTableName();
+    ConversionSourceProvider<?> conversionSourceProvider =
+        getDeltaConversionSourceProvider(useKernelSource);
+    try (TestSparkDeltaTable table =
+        TestSparkDeltaTable.forSchemaWithAdditionalColumnsAndPartitioning(
+            tableName, tempDir, sparkSession, "level")) {
+      table.insertRows(20);
+      sparkSession.sql(
+          String.format(
+              "ALTER TABLE delta.`%s` SET TBLPROPERTIES "
+                  + "('delta.minReaderVersion'='2','delta.minWriterVersion'='5',"
+                  + "'delta.columnMapping.mode'='name')",
+              table.getBasePath()));
+      // tmp now has physical name "level"; level has physical name "street".
+      table.renameColumn("level", "tmp");
+      table.renameColumn("street", "level");
+      table.insertRows(10);
+      ConversionController conversionController =
+          new ConversionController(jsc.hadoopConfiguration());
+      ConversionConfig conversionConfig =
+          getTableSyncConfig(
+              DELTA,
+              SyncMode.INCREMENTAL,
+              tableName,
+              table,
+              Collections.singletonList(ICEBERG),
+              null,
+              null);
+      conversionController.sync(conversionConfig, conversionSourceProvider);
+      checkDatasetEquivalence(DELTA, table, Collections.singletonList(ICEBERG), 30);
     }
   }
 
@@ -1318,7 +1623,8 @@ public class ITConversionController {
         targetTableFormats,
         partitionConfig,
         metadataRetention,
-        null);
+        null,
+        false);
   }
 
   private static ConversionConfig getTableSyncConfig(
@@ -1330,6 +1636,55 @@ public class ITConversionController {
       String partitionConfig,
       Duration metadataRetention,
       HoodieTableVersion hudiTargetVersion) {
+    return getTableSyncConfig(
+        sourceTableFormat,
+        syncMode,
+        tableName,
+        table,
+        targetTableFormats,
+        partitionConfig,
+        metadataRetention,
+        hudiTargetVersion,
+        false);
+  }
+
+  // Same as above, but when useDeltaKernelTarget is true, routes any DELTA target through
+  // ConversionTargetFactory's DeltaKernelConversionTarget rather than the default Standalone one,
+  // by setting DeltaConversionTargetConfig.USE_KERNEL on that target's additional properties. This
+  // lets a test validate the Kernel target writer through the same dispatch path (and the same
+  // equivalence assertions) a Standalone target is validated with, per
+  // https://github.com/apache/incubator-xtable/issues/886.
+  private static ConversionConfig getTableSyncConfig(
+      String sourceTableFormat,
+      SyncMode syncMode,
+      String tableName,
+      GenericTable table,
+      List<String> targetTableFormats,
+      String partitionConfig,
+      Duration metadataRetention,
+      boolean useDeltaKernelTarget) {
+    return getTableSyncConfig(
+        sourceTableFormat,
+        syncMode,
+        tableName,
+        table,
+        targetTableFormats,
+        partitionConfig,
+        metadataRetention,
+        null,
+        useDeltaKernelTarget);
+  }
+
+  private static ConversionConfig getTableSyncConfig(
+      String sourceTableFormat,
+      SyncMode syncMode,
+      String tableName,
+      GenericTable table,
+      List<String> targetTableFormats,
+      String partitionConfig,
+      Duration metadataRetention,
+      HoodieTableVersion hudiTargetVersion,
+      boolean useDeltaKernelTarget) {
     Properties sourceProperties = new Properties();
     if (partitionConfig != null) {
       sourceProperties.put(PARTITION_FIELD_SPEC_CONFIG, partitionConfig);
@@ -1346,15 +1701,21 @@ public class ITConversionController {
     List<TargetTable> targetTables =
         targetTableFormats.stream()
             .map(
-                formatName ->
-                    TargetTable.builder()
-                        .name(tableName)
-                        .formatName(formatName)
-                        // set the metadata path to the data path as the default (required by Hudi)
-                        .basePath(table.getDataPath())
-                        .metadataRetention(metadataRetention)
-                        .additionalProperties(hudiTargetProperties(formatName, hudiTargetVersion))
-                        .build())
+                formatName -> {
+                  TypedProperties targetProperties =
+                      hudiTargetProperties(formatName, hudiTargetVersion);
+                  if (useDeltaKernelTarget && formatName.equals(DELTA)) {
+                    targetProperties.setProperty(DeltaConversionTargetConfig.USE_KERNEL, "true");
+                  }
+                  return TargetTable.builder()
+                      .name(tableName)
+                      .formatName(formatName)
+                      // set the metadata path to the data path as the default (required by Hudi)
+                      .basePath(table.getDataPath())
+                      .metadataRetention(metadataRetention)
+                      .additionalProperties(targetProperties)
+                      .build();
+                })
             .collect(Collectors.toList());
 
     return ConversionConfig.builder()

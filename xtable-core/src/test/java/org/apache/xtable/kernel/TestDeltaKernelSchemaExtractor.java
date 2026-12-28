@@ -412,6 +412,28 @@ public class TestDeltaKernelSchemaExtractor {
             "_one_field_element"));
   }
 
+  @Test
+  public void testColumnMappingPhysicalNamePropagatedAsStorageName() {
+    // A renamed column keeps its pre-rename physical name, which Iceberg's name mapping needs to
+    // read files written before the rename.
+    FieldMetadata renamedMetadata =
+        FieldMetadata.builder()
+            .putLong("delta.columnMapping.id", 3)
+            .putString("delta.columnMapping.physicalName", "name")
+            .build();
+    StructType structRepresentation =
+        new StructType()
+            .add("new_name", StringType.STRING, true, renamedMetadata)
+            .add("id", IntegerType.INTEGER, false);
+
+    InternalSchema internalSchema =
+        DeltaKernelSchemaExtractor.getInstance().toInternalSchema(structRepresentation);
+
+    Assertions.assertEquals(3, fieldId(internalSchema, "new_name"));
+    Assertions.assertEquals("name", storageName(internalSchema, "new_name"));
+    Assertions.assertNull(storageName(internalSchema, "id"));
+  }
+
   private static FieldMetadata columnMappingMetadata(
       long id, String physicalName, FieldMetadata nestedIds) {
     return FieldMetadata.builder()
@@ -444,6 +466,14 @@ public class TestDeltaKernelSchemaExtractor {
       current = found.getSchema();
     }
     return found.getFieldId();
+  }
+
+  private static String storageName(InternalSchema schema, String fieldName) {
+    return schema.getFields().stream()
+        .filter(field -> fieldName.equals(field.getName()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("missing " + fieldName))
+        .getStorageName();
   }
 
   @Test
@@ -1253,28 +1283,6 @@ public class TestDeltaKernelSchemaExtractor {
     Assertions.assertEquals("col-map", storageName(internalSchema, "map_field"));
     Assertions.assertEquals("col-list", storageName(internalSchema, "list_field"));
     Assertions.assertEquals("col-plain", storageName(internalSchema, "plain_field"));
-  }
-
-  private static InternalField field(
-      InternalSchema schema, String fieldName, String... childNames) {
-    InternalSchema current = schema;
-    InternalField found = null;
-    List<String> path = new ArrayList<>(childNames.length + 1);
-    path.add(fieldName);
-    path.addAll(Arrays.asList(childNames));
-    for (String name : path) {
-      found =
-          current.getFields().stream()
-              .filter(field -> field.getName().equals(name))
-              .findFirst()
-              .orElseThrow(() -> new AssertionError("Missing field " + name));
-      current = found.getSchema();
-    }
-    return found;
-  }
-
-  private static String storageName(InternalSchema schema, String fieldName) {
-    return field(schema, fieldName).getStorageName();
   }
 
   // ========== Tests for fromInternalSchema() ==========

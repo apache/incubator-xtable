@@ -39,6 +39,7 @@ FAMILY_ORDER = [
     "CDDL + GPLv2 with classpath exception",
     "CDDL",
     "EPL 2.0",
+    "EPL 1.0",
     "Common Public License Version 1.0",
     "Mozilla Public License 2.0",
     "Public Domain",
@@ -257,8 +258,14 @@ Copyright 2024-2026 The Apache Software Foundation
 
 This product includes software developed at
 The Apache Software Foundation (https://www.apache.org/).
+"""
 
---------------------------------------------------------------------------------
+ASF_NOTICES_HEADER = """--------------------------------------------------------------------------------
+
+This binary artifact bundles the following Apache Software Foundation projects:
+"""
+
+BUNDLED_NOTICES_HEADER = """--------------------------------------------------------------------------------
 
 This binary artifact bundles the following projects with NOTICE:
 """
@@ -275,8 +282,12 @@ GROUP_OVERRIDES = {
     "javax.inject": "Apache License 2.0",
     "javax.mail": "CDDL",
     "javax.servlet": "Apache License 2.0",
-    "javax.servlet.jsp": "Apache License 2.0",
-    "javax.transaction": "Apache License 2.0",
+    "javax.servlet.jsp": "CDDL + GPLv2 with classpath exception",
+    # jta and transaction-api declare no license in their poms. Both ship the
+    # CDDL 1.0 text, which is what licenses/LICENSE-transaction-api reproduces.
+    "javax.transaction": "CDDL",
+    # hadoop-project's pom has an <Xlint:-unchecked/> element ElementTree rejects.
+    "org.apache.hadoop": "Apache License 2.0",
     "org.apache.hbase": "Apache License 2.0",
     "org.apache.velocity": "Apache License 2.0",
     "org.apache.zookeeper": "Apache License 2.0",
@@ -284,8 +295,8 @@ GROUP_OVERRIDES = {
     "oro": "Apache Software License 1.1",
     "software.amazon.awssdk": "Apache License 2.0",
     "software.amazon.eventstream": "Apache License 2.0",
-    "stax": "CDDL + GPLv2 with classpath exception",
-    "xml-apis": "Apache Software License 1.1",
+    "stax": "Apache License 2.0",
+    "xml-apis": "Apache License 2.0",
     "xmlenc": "BSD 3-Clause",
 }
 
@@ -305,8 +316,9 @@ def tree_coords(module: pathlib.Path) -> list[tuple[str, str, str]]:
     for line in (module / "target" / "dependency-tree-runtime.txt").read_text().splitlines():
         line = re.sub(r"^[| +\\-]+", "", line)
         parts = line.split(":")
+        # group:artifact:type[:classifier]:version:scope
         if len(parts) >= 5 and parts[2] not in ("pom", "test-jar"):
-            coords.add((parts[0], parts[1], parts[3]))
+            coords.add((parts[0], parts[1], parts[-2]))
     return sorted(coords)
 
 
@@ -392,6 +404,8 @@ def normalize_family(group: str, artifact: str, version: str) -> str:
         return "Common Public License Version 1.0"
     if "EPL 2.0" in joined or "Eclipse Public License 2.0" in joined:
         return "EPL 2.0"
+    if "EPL 1.0" in joined or "Eclipse Public License 1.0" in joined:
+        return "EPL 1.0"
     if "CDDL + GPLv2 with classpath exception" in joined or "CDDL/GPLv2+CE" in joined:
         return "CDDL + GPLv2 with classpath exception"
     if "CDDL" in joined or "GPL2 w/ CPE" in joined:
@@ -447,15 +461,55 @@ def notice_text_for(group: str, artifact: str, version: str) -> str | None:
     return None
 
 
+ASF_COPYRIGHT = re.compile(r"copyright\b.*\bthe apache software foundation\.?", re.IGNORECASE)
+# Lines that need not be duplicated (licensing-howto, "Bundling other ASF products").
+ASF_BOILERPLATE = re.compile(
+    r"this product includes software developed (at|by)"
+    r"|the apache software foundation \(https?://www\.apache\.org/?\)\.?"
+    r"|-+"
+    r"|this product includes code from apache [\w ]+, which includes the following in"
+    r"|its notice file:",
+    re.IGNORECASE,
+)
+
+
+def asf_attributions(text: str) -> list[str] | None:
+    """Each project name with its ASF copyright line, or None when the NOTICE says more than that."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    blocks: list[list[str]] = []
+    for i, line in enumerate(lines):
+        if ASF_COPYRIGHT.fullmatch(line):
+            if blocks and len(blocks[-1]) == 1 and not ASF_COPYRIGHT.fullmatch(blocks[-1][0]):
+                blocks[-1].append(line)
+            else:
+                blocks.append([line])
+        elif ASF_BOILERPLATE.fullmatch(line):
+            continue
+        elif i + 1 < len(lines) and ASF_COPYRIGHT.fullmatch(lines[i + 1]):
+            blocks.append([line])
+        else:
+            return None
+    return ["\n".join(block) for block in blocks]
+
+
 def render_notice(module: pathlib.Path) -> str:
+    asf: set[str] = set()
     grouped_notices: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     for coord in third_party_coords(module):
         notice_text = notice_text_for(*coord)
         if notice_text is None:
             continue
+        attributions = asf_attributions(notice_text)
+        if attributions is not None:
+            asf.update(attributions)
+            continue
         grouped_notices[notice_text].append(coord)
 
-    lines = [NOTICE_TEMPLATE, "--------------------------------------------------------------------------------", ""]
+    lines = [NOTICE_TEMPLATE]
+    if asf:
+        lines += [ASF_NOTICES_HEADER, "\n\n".join(sorted(asf)), ""]
+    if grouped_notices:
+        lines += [BUNDLED_NOTICES_HEADER, "--------------------------------------------------------------------------------", ""]
     for notice_text in sorted(grouped_notices):
         for group, artifact, version in grouped_notices[notice_text]:
             lines.append(f"Group: {group} Name: {artifact} Version: {version}")
@@ -470,8 +524,14 @@ def render_notice(module: pathlib.Path) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+# Unpublished; see AGENTS.md. Keep in sync with validate_shaded_license_coverage.sh.
+SKIPPED_SHADE_MODULES = {"xtable-utilities"}
+
+
 def main() -> None:
     for module in shade_modules():
+        if module.name in SKIPPED_SHADE_MODULES:
+            continue
         groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
         for coord in third_party_coords(module):
             family = normalize_family(*coord)

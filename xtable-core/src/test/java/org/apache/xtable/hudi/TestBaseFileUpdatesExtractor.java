@@ -26,6 +26,8 @@ import static org.apache.xtable.hudi.HudiTestUtil.initTableAndGetMetaClient;
 import static org.apache.xtable.testutil.ColumnStatMapUtil.getColumnStats;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -44,6 +46,8 @@ import java.util.stream.Collectors;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.apache.hudi.client.HoodieJavaWriteClient;
 import org.apache.hudi.client.WriteStatus;
@@ -66,6 +70,7 @@ import org.apache.hudi.stats.HoodieColumnRangeMetadata;
 import org.apache.hudi.stats.ValueMetadata;
 import org.apache.hudi.stats.ValueType;
 
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.schema.InternalField;
 import org.apache.xtable.model.schema.InternalPartitionField;
 import org.apache.xtable.model.schema.InternalSchema;
@@ -166,6 +171,97 @@ public class TestBaseFileUpdatesExtractor {
                 partitionPath2,
                 getExpectedColumnStats(fileName2, HoodieIndexVersion.V1)));
     assertWriteStatusesEquivalent(expectedWriteStatuses, replaceMetadata.getWriteStatuses());
+  }
+
+  @Test
+  void convertDiffWithUnknownNullCountOrColumnSize() {
+    String tableBasePath = "file://base";
+    String partitionPath = "partition1";
+    InternalField longField =
+        InternalField.builder()
+            .name("long_field")
+            .schema(InternalSchema.builder().name("long").dataType(InternalType.LONG).build())
+            .build();
+    InternalField stringField =
+        InternalField.builder()
+            .name("string_field")
+            .schema(InternalSchema.builder().name("string").dataType(InternalType.STRING).build())
+            .build();
+    // long_field has bounds but no null count.
+    String fileName1 = "file1.parquet";
+    InternalDataFile fileWithUnknownNullCount =
+        createFile(
+            String.format("%s/%s/%s", tableBasePath, partitionPath, fileName1),
+            Arrays.asList(
+                ColumnStat.builder()
+                    .field(longField)
+                    .numValues(100)
+                    .totalSize(10L)
+                    .range(Range.vector(10L, 20L))
+                    .build(),
+                ColumnStat.builder()
+                    .field(stringField)
+                    .numValues(100)
+                    .numNulls(1L)
+                    .totalSize(20L)
+                    .range(Range.vector("a", "c"))
+                    .build()));
+    // long_field has a null count but no column size.
+    String fileName2 = "file2.parquet";
+    InternalDataFile fileWithUnknownSize =
+        createFile(
+            String.format("%s/%s/%s", tableBasePath, partitionPath, fileName2),
+            Collections.singletonList(
+                ColumnStat.builder()
+                    .field(longField)
+                    .numValues(100)
+                    .numNulls(4L)
+                    .range(Range.vector(10L, 20L))
+                    .build()));
+
+    BaseFileUpdatesExtractor extractor =
+        BaseFileUpdatesExtractor.of(CONTEXT, new CachingPath(tableBasePath));
+    BaseFileUpdatesExtractor.ReplaceMetadata replaceMetadata =
+        extractor.convertDiff(
+            InternalFilesDiff.builder()
+                .filesAdded(Arrays.asList(fileWithUnknownNullCount, fileWithUnknownSize))
+                .build(),
+            COMMIT_TIME,
+            HoodieIndexVersion.V1);
+
+    // file1 gets no column stats, so Hudi's data skipping always reads it. The unknown column size
+    // of file2 is written as 0.
+    Map<String, HoodieColumnRangeMetadata<Comparable>> expectedStats = new HashMap<>();
+    addStat(expectedStats, fileName2, "long_field", 10L, 20L, 4, 100, 0L);
+    assertWriteStatusesEquivalent(
+        Arrays.asList(
+            getExpectedWriteStatus(fileName1, partitionPath, Collections.emptyMap()),
+            getExpectedWriteStatus(fileName2, partitionPath, expectedStats)),
+        replaceMetadata.getWriteStatuses());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "file:///tmp/table/outside/file1.parquet",
+        // shares the base path as a string prefix but is a sibling directory
+        "file:///tmp/table/data2/file1.parquet"
+      })
+  void convertDiffRejectsFileOutsideBasePath(String physicalPath) {
+    String tableBasePath = "file:///tmp/table/data";
+    InternalFilesDiff diff =
+        InternalFilesDiff.builder()
+            .filesAdded(
+                Collections.singletonList(createFile(physicalPath, Collections.emptyList())))
+            .filesRemoved(Collections.emptyList())
+            .build();
+    BaseFileUpdatesExtractor extractor =
+        BaseFileUpdatesExtractor.of(CONTEXT, new CachingPath(tableBasePath));
+    NotSupportedException exception =
+        assertThrows(
+            NotSupportedException.class,
+            () -> extractor.convertDiff(diff, COMMIT_TIME, HoodieIndexVersion.V1));
+    assertTrue(exception.getMessage().contains("outside the Hudi table base path"));
   }
 
   @Test

@@ -74,6 +74,23 @@ public class DeltaPathUtils {
         : dataFilePath;
   }
 
+  /**
+   * Returns the key used to match a data file across snapshots, without changing the path that is
+   * written to the Delta log. The key is the authority and path of the file without the scheme, so
+   * aliases such as s3, s3a and s3n name the same file. This matches the base path check in {@link
+   * #getPathForDeltaLog}.
+   *
+   * @param path the absolute or relative path to the data file
+   * @return the key for the file
+   */
+  public static String fileIdentity(String path) {
+    if (!path.contains(":")) {
+      return path;
+    }
+    URI uri = new Path(path).toUri();
+    return uri.getAuthority() == null ? uri.getPath() : "//" + uri.getAuthority() + uri.getPath();
+  }
+
   private static boolean isUnderBasePath(String tableBasePath, String dataFilePath) {
     if (!dataFilePath.contains(":")) {
       return true;

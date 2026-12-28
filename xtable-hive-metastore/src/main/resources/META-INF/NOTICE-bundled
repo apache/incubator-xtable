@@ -6,6 +6,85 @@ The Apache Software Foundation (https://www.apache.org/).
 
 --------------------------------------------------------------------------------
 
+This binary artifact bundles the following Apache Software Foundation projects:
+
+Apache Avro
+Copyright 2009-2024 The Apache Software Foundation
+
+Apache Avro
+Copyright 2010-2015 The Apache Software Foundation
+
+Apache Commons DBCP
+Copyright 2001-2010 The Apache Software Foundation
+
+Apache Commons Lang
+Copyright 2001-2011 The Apache Software Foundation
+
+Apache Commons Pool
+Copyright 1999-2009 The Apache Software Foundation
+
+Apache Log4j 1.x Compatibility API
+Copyright 1999-2023 The Apache Software Foundation
+
+Apache Log4j API
+Copyright 1999-2023 The Apache Software Foundation
+
+Apache Parquet Avro
+Copyright 2014-2024 The Apache Software Foundation
+
+Apache Thrift
+Copyright 2006-2010 The Apache Software Foundation.
+
+Calcite Core
+Copyright 2012-2018 The Apache Software Foundation
+
+Curator Framework
+Copyright 2011-2017 The Apache Software Foundation
+
+Hive Common
+Copyright 2022 The Apache Software Foundation
+
+Hive Llap Client
+Copyright 2022 The Apache Software Foundation
+
+Hive Llap Common
+Copyright 2022 The Apache Software Foundation
+
+Hive Llap Tez
+Copyright 2022 The Apache Software Foundation
+
+Hive Metastore
+Copyright 2022 The Apache Software Foundation
+
+Hive Serde
+Copyright 2022 The Apache Software Foundation
+
+Hive Service RPC
+Copyright 2022 The Apache Software Foundation
+
+Hive Shims
+Copyright 2022 The Apache Software Foundation
+
+Hive Shims 0.23
+Copyright 2022 The Apache Software Foundation
+
+Hive Shims Common
+Copyright 2022 The Apache Software Foundation
+
+Hive Shims Scheduler
+Copyright 2022 The Apache Software Foundation
+
+Hive Standalone Metastore
+Copyright 2022 The Apache Software Foundation
+
+Hive Storage API
+Copyright 2018 The Apache Software Foundation
+
+ORC Core
+Copyright 2013-2019 The Apache Software Foundation
+
+--------------------------------------------------------------------------------
+
 This binary artifact bundles the following projects with NOTICE:
 
 --------------------------------------------------------------------------------
@@ -100,51 +179,7 @@ NOTICE:
 
 --------------------------------------------------------------------------------
 
-Group: xerces Name: xercesImpl Version: 2.9.1
-
-NOTICE:
-| =========================================================================
-|    ==  NOTICE file corresponding to section 4(d) of the Apache License,   ==
-|    ==  Version 2.0, in this case for the Apache Xerces Java distribution. ==
-|    =========================================================================
-|
-|    Apache Xerces Java
-|    Copyright 1999-2007 The Apache Software Foundation
-|
-|    This product includes software developed at
-|    The Apache Software Foundation (http://www.apache.org/).
-|
-|    Portions of this software were originally based on the following:
-|      - software copyright (c) 1999, IBM Corporation., http://www.ibm.com.
-|      - software copyright (c) 1999, Sun Microsystems., http://www.sun.com.
-|      - voluntary contributions made by Paul Eng on behalf of the
-|        Apache Software Foundation that were originally developed at iClick, Inc.,
-|        software copyright (c) 1999.
-
---------------------------------------------------------------------------------
-
-Group: ant Name: ant Version: 1.6.5
-
-NOTICE:
-| =========================================================================
-|    ==  NOTICE file corresponding to the section 4 d of                    ==
-|    ==  the Apache License, Version 2.0,                                   ==
-|    ==  in this case for the Apache Ant distribution.                      ==
-|    =========================================================================
-|
-|    This product includes software developed by
-|    The Apache Software Foundation (http://www.apache.org/).
-|
-|    This product includes also software developed by :
-|      - the W3C consortium (http://www.w3c.org) ,
-|      - the SAX project (http://www.saxproject.org)
-|
-|    Please read the different LICENSE files present in the root directory of
-|    this distribution.
-
---------------------------------------------------------------------------------
-
-Group: org.apache.derby Name: derby Version: 10.10.2.0
+Group: org.apache.derby Name: derby Version: 10.14.1.0
 
 NOTICE:
 | =========================================================================
@@ -157,7 +192,7 @@ NOTICE:
 | =========================================================================
 |
 | Apache Derby
-| Copyright 2004-2014 The Apache Software Foundation
+| Copyright 2004-2017 The Apache Software Foundation
 |
 | This product includes software developed by
 | The Apache Software Foundation (http://www.apache.org/).
@@ -189,20 +224,6 @@ NOTICE:
 | Software Acknowledgment and Redistribution document at
 | http://www.itl.nist.gov/div897/ctg/sql_form.htm
 |
-|
-|
-| =========================================================================
-|
-|
-| The JDBC apis for small devices and JDBC3 (under java/stubs/jsr169 and
-| java/stubs/jdbc3) were produced by trimming sources supplied by the
-| Apache Harmony project. In addition, the Harmony SerialBlob and
-| SerialClob implementations are used. The following notice covers the Harmony sources:
-|
-| Portions of Harmony were originally developed by
-| Intel Corporation and are licensed to the Apache Software
-| Foundation under the "Software Grant and Corporate Contribution
-| License Agreement", informally known as the "Intel Harmony CLA".
 |
 |
 | =========================================================================
@@ -246,88 +267,207 @@ NOTICE:
 | =========================================================================
 |
 |
-| The Derby build relies on jar files supplied by the Apache Xalan
-| project. The following notice covers the Xalan jar files:
+| The Derby build relies on jar files supplied by the Apache Lucene
+| project. The following notice covers the Lucene files:
 |
-|    =========================================================================
-|    ==  NOTICE file corresponding to section 4(d) of the Apache License,   ==
-|    ==  Version 2.0, in this case for the Apache Xalan Java distribution.  ==
-|    =========================================================================
+| Apache Lucene
+| Copyright 2013 The Apache Software Foundation
 |
-|    Apache Xalan (Xalan XSLT processor)
-|    Copyright 1999-2006 The Apache Software Foundation
+| This product includes software developed by
+| The Apache Software Foundation (http://www.apache.org/).
 |
-|    Apache Xalan (Xalan serializer)
-|    Copyright 1999-2006 The Apache Software Foundation
+| Includes software from other Apache Software Foundation projects,
+| including, but not limited to:
+|  - Apache Ant
+|  - Apache Jakarta Regexp
+|  - Apache Commons
+|  - Apache Xerces
 |
-|    This product includes software developed at
-|    The Apache Software Foundation (http://www.apache.org/).
+| ICU4J, (under analysis/icu) is licensed under an MIT styles license
+| and Copyright (c) 1995-2008 International Business Machines Corporation and others
 |
-|    =========================================================================
-|    Portions of this software was originally based on the following:
-|      - software copyright (c) 1999-2002, Lotus Development Corporation.,
-|        http://www.lotus.com.
-|      - software copyright (c) 2001-2002, Sun Microsystems.,
-|        http://www.sun.com.
-|      - software copyright (c) 2003, IBM Corporation.,
-|        http://www.ibm.com.
+| Some data files (under analysis/icu/src/data) are derived from Unicode data such
+| as the Unicode Character Database. See http://unicode.org/copyright.html for more
+| details.
 |
-|    =========================================================================
-|    The binary distribution package (ie. jars, samples and documentation) of
-|    this product includes software developed by the following:
+| Brics Automaton (under core/src/java/org/apache/lucene/util/automaton) is
+| BSD-licensed, created by Anders Møller. See http://www.brics.dk/automaton/
 |
-|      - The Apache Software Foundation
-|          - Xerces Java - see LICENSE.txt
-|          - JAXP 1.3 APIs - see LICENSE.txt
-|          - Bytecode Engineering Library - see LICENSE.txt
-|          - Regular Expression - see LICENSE.txt
+| The levenshtein automata tables (under core/src/java/org/apache/lucene/util/automaton) were
+| automatically generated with the moman/finenight FSA library, created by
+| Jean-Philippe Barrette-LaPierre. This library is available under an MIT license,
+| see http://sites.google.com/site/rrettesite/moman and
+| http://bitbucket.org/jpbarrette/moman/overview/
 |
-|      - Scott Hudson, Frank Flannery, C. Scott Ananian
-|          - CUP Parser Generator runtime (javacup\runtime) - see LICENSE.txt
+| The class org.apache.lucene.util.WeakIdentityMap was derived from
+| the Apache CXF project and is Apache License 2.0.
 |
-|    =========================================================================
-|    The source distribution package (ie. all source and tools required to build
-|    Xalan Java) of this product includes software developed by the following:
+| The Google Code Prettify is Apache License 2.0.
+| See http://code.google.com/p/google-code-prettify/
 |
-|      - The Apache Software Foundation
-|          - Xerces Java - see LICENSE.txt
-|          - JAXP 1.3 APIs - see LICENSE.txt
-|          - Bytecode Engineering Library - see LICENSE.txt
-|          - Regular Expression - see LICENSE.txt
-|          - Ant - see LICENSE.txt
-|          - Stylebook doc tool - see LICENSE.txt
+| JUnit (junit-4.10) is licensed under the Common Public License v. 1.0
+| See http://junit.sourceforge.net/cpl-v10.html
 |
-|      - Elliot Joel Berk and C. Scott Ananian
-|          - Lexical Analyzer Generator (JLex) - see LICENSE.txt
+| This product includes code (JaspellTernarySearchTrie) from Java Spelling Checkin
+| g Package (jaspell): http://jaspell.sourceforge.net/
+| License: The BSD License (http://www.opensource.org/licenses/bsd-license.php)
 |
-|    =========================================================================
-|    Apache Xerces Java
-|    Copyright 1999-2006 The Apache Software Foundation
+| The snowball stemmers in
+|   analysis/common/src/java/net/sf/snowball
+| were developed by Martin Porter and Richard Boulton.
+| The snowball stopword lists in
+|   analysis/common/src/resources/org/apache/lucene/analysis/snowball
+| were developed by Martin Porter and Richard Boulton.
+| The full snowball package is available from
+|   http://snowball.tartarus.org/
 |
-|    This product includes software developed at
-|    The Apache Software Foundation (http://www.apache.org/).
+| The KStem stemmer in
+|   analysis/common/src/org/apache/lucene/analysis/en
+| was developed by Bob Krovetz and Sergio Guzman-Lara (CIIR-UMass Amherst)
+| under the BSD-license.
 |
-|    Portions of Apache Xerces Java in xercesImpl.jar and xml-apis.jar
-|    were originally based on the following:
-|      - software copyright (c) 1999, IBM Corporation., http://www.ibm.com.
-|      - software copyright (c) 1999, Sun Microsystems., http://www.sun.com.
-|      - voluntary contributions made by Paul Eng on behalf of the
-|        Apache Software Foundation that were originally developed at iClick, Inc.,
-|        software copyright (c) 1999.
+| The Arabic,Persian,Romanian,Bulgarian, and Hindi analyzers (common) come with a default
+| stopword list that is BSD-licensed created by Jacques Savoy.  These files reside in:
+| analysis/common/src/resources/org/apache/lucene/analysis/ar/stopwords.txt,
+| analysis/common/src/resources/org/apache/lucene/analysis/fa/stopwords.txt,
+| analysis/common/src/resources/org/apache/lucene/analysis/ro/stopwords.txt,
+| analysis/common/src/resources/org/apache/lucene/analysis/bg/stopwords.txt,
+| analysis/common/src/resources/org/apache/lucene/analysis/hi/stopwords.txt
+| See http://members.unine.ch/jacques.savoy/clef/index.html.
 |
-|    =========================================================================
-|    Apache xml-commons xml-apis (redistribution of xml-apis.jar)
+| The German,Spanish,Finnish,French,Hungarian,Italian,Portuguese,Russian and Swedish light stemmers
+| (common) are based on BSD-licensed reference implementations created by Jacques Savoy and
+| Ljiljana Dolamic. These files reside in:
+| analysis/common/src/java/org/apache/lucene/analysis/de/GermanLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/de/GermanMinimalStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/es/SpanishLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/fi/FinnishLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/fr/FrenchLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/fr/FrenchMinimalStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/hu/HungarianLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/it/ItalianLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/pt/PortugueseLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/ru/RussianLightStemmer.java
+| analysis/common/src/java/org/apache/lucene/analysis/sv/SwedishLightStemmer.java
 |
-|    Apache XML Commons
-|    Copyright 2001-2003,2006 The Apache Software Foundation.
+| The Stempel analyzer (stempel) includes BSD-licensed software developed
+| by the Egothor project http://egothor.sf.net/, created by Leo Galambos, Martin Kvapil,
+| and Edmond Nolan.
 |
-|    This product includes software developed at
-|    The Apache Software Foundation (http://www.apache.org/).
+| The Polish analyzer (stempel) comes with a default
+| stopword list that is BSD-licensed created by the Carrot2 project. The file resides
+| in stempel/src/resources/org/apache/lucene/analysis/pl/stopwords.txt.
+| See http://project.carrot2.org/license.html.
 |
-|    Portions of this software were originally based on the following:
-|      - software copyright (c) 1999, IBM Corporation., http://www.ibm.com.
-|      - software copyright (c) 1999, Sun Microsystems., http://www.sun.com.
-|      - software copyright (c) 2000 World Wide Web Consortium, http://www.w3.org
+| The SmartChineseAnalyzer source code (smartcn) was
+| provided by Xiaoping Gao and copyright 2009 by www.imdict.net.
+|
+| WordBreakTestUnicode_*.java (under modules/analysis/common/src/test/)
+| is derived from Unicode data such as the Unicode Character Database.
+| See http://unicode.org/copyright.html for more details.
+|
+| The Morfologik analyzer (morfologik) includes BSD-licensed software
+| developed by Dawid Weiss and Marcin Miłkowski (http://morfologik.blogspot.com/).
+|
+| Morfologik uses data from Polish ispell/myspell dictionary
+| (http://www.sjp.pl/slownik/en/) licenced on the terms of (inter alia)
+| LGPL and Creative Commons ShareAlike.
+|
+| Morfologic includes data from BSD-licensed dictionary of Polish (SGJP)
+| (http://sgjp.pl/morfeusz/)
+|
+| Servlet-api.jar and javax.servlet-*.jar are under the CDDL license, the original
+| source code for this can be found at http://www.eclipse.org/jetty/downloads.php
+|
+| ===========================================================================
+| Kuromoji Japanese Morphological Analyzer - Apache Lucene Integration
+| ===========================================================================
+|
+| This software includes a binary and/or source version of data from
+|
+|   mecab-ipadic-2.7.0-20070801
+|
+| which can be obtained from
+|
+|   http://atilika.com/releases/mecab-ipadic/mecab-ipadic-2.7.0-20070801.tar.gz
+|
+| or
+|
+|   http://jaist.dl.sourceforge.net/project/mecab/mecab-ipadic/2.7.0-20070801/mecab-ipadic-2.7.0-20070801.tar.gz
+|
+| ===========================================================================
+| mecab-ipadic-2.7.0-20070801 Notice
+| ===========================================================================
+|
+| Nara Institute of Science and Technology (NAIST),
+| the copyright holders, disclaims all warranties with regard to this
+| software, including all implied warranties of merchantability and
+| fitness, in no event shall NAIST be liable for
+| any special, indirect or consequential damages or any damages
+| whatsoever resulting from loss of use, data or profits, whether in an
+| action of contract, negligence or other tortuous action, arising out
+| of or in connection with the use or performance of this software.
+|
+| A large portion of the dictionary entries
+| originate from ICOT Free Software.  The following conditions for ICOT
+| Free Software applies to the current dictionary as well.
+|
+| Each User may also freely distribute the Program, whether in its
+| original form or modified, to any third party or parties, PROVIDED
+| that the provisions of Section 3 ("NO WARRANTY") will ALWAYS appear
+| on, or be attached to, the Program, which is distributed substantially
+| in the same form as set out herein and that such intended
+| distribution, if actually made, will neither violate or otherwise
+| contravene any of the laws and regulations of the countries having
+| jurisdiction over the User or the intended distribution itself.
+|
+| NO WARRANTY
+|
+| The program was produced on an experimental basis in the course of the
+| research and development conducted during the project and is provided
+| to users as so produced on an experimental basis.  Accordingly, the
+| program is provided without any warranty whatsoever, whether express,
+| implied, statutory or otherwise.  The term "warranty" used herein
+| includes, but is not limited to, any warranty of the quality,
+| performance, merchantability and fitness for a particular purpose of
+| the program and the nonexistence of any infringement or violation of
+| any right of any third party.
+|
+| Each user of the program will agree and understand, and be deemed to
+| have agreed and understood, that there is no warranty whatsoever for
+| the program and, accordingly, the entire risk arising from or
+| otherwise connected with the program is assumed by the user.
+|
+| Therefore, neither ICOT, the copyright holder, or any other
+| organization that participated in or was otherwise related to the
+| development of the program and their respective officials, directors,
+| officers and other employees shall be held liable for any and all
+| damages, including, without limitation, general, special, incidental
+| and consequential damages, arising out of or otherwise in connection
+| with the use or inability to use the program or any product, material
+| or result produced or otherwise obtained by using the program,
+| regardless of whether they have been advised of, or otherwise had
+| knowledge of, the possibility of such damages at any time during the
+| project or thereafter.  Each user will be deemed to have agreed to the
+| foregoing by his or her commencement of use of the program.  The term
+| "use" as used herein includes, but is not limited to, the use,
+| modification, copying and distribution of the program and the
+| production of secondary products from the program.
+|
+| In the case where the program, whether in its original form or
+| modified, was distributed or delivered to or received by a user from
+| any person, organization or entity other than ICOT, unless it makes or
+| grants independently of ICOT any specific warranty to the user in
+| writing, such person, organization or entity, will also be exempted
+| from and not be held liable to the user for any such damages as noted
+| above as far as the program is concerned.
+|
+| =========================================================================
+|
+| The Derby build relies on a jar file supplied by the JSON Simple
+| project, hosted at https://code.google.com/p/json-simple/.
+| The JSON simple jar file is licensed under the Apache 2.0 License.
+| No other notice covers that jar file.
 
 --------------------------------------------------------------------------------
 
@@ -442,49 +582,7 @@ NOTICE:
 
 --------------------------------------------------------------------------------
 
-Group: org.codehaus.groovy Name: groovy-all Version: 2.4.4
-
-NOTICE:
-| =========================================================================
-| ==  NOTICE file corresponding to the section 4 d of                    ==
-| ==  the Apache License, Version 2.0,                                   ==
-| ==  in this case for the Groovy Language distribution.                 ==
-| =========================================================================
-|
-| Apache Groovy
-| Copyright 2003-2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-|
-| It includes the following other software:
-|
-| Antlr 2 (http://www.antlr2.org/)
-| ASM (http://asm.ow2.org/)
-| GPars (http://www.gpars.org/)
-| Hamcrest (https://github.com/hamcrest/JavaHamcrest)
-| JCommander (http://jcommander.org/)
-| Openbeans (https://code.google.com/p/openbeans/)
-| QDox (https://github.com/paul-hammant/qdox)
-| TestNG (http://testng.org/)
-| XMLPull (http://www.xmlpull.org/)
-| XStream (https://x-stream.github.io/)
-|
-| For the following files in the groovy-jsr223 component:
-|        src/main/org/codehaus/groovy/jsr223/GroovyCompiledScript.java
-|        src/main/org/codehaus/groovy/jsr223/GroovyScriptEngineFactory.java
-|        src/main/org/codehaus/groovy/jsr223/GroovyScriptEngineImpl.java
-|
-| Use the JSR223 License listed in the LICENSE file.
-|
-| For licenses see the LICENSE file.
-|
-| If any software distributed with Apache Groovy does not have an Apache 2
-| License, its license is explicitly listed in the LICENSE file.
-
---------------------------------------------------------------------------------
-
-Group: joda-time Name: joda-time Version: 2.8.1
+Group: joda-time Name: joda-time Version: 2.9.9
 
 NOTICE:
 | =============================================================================
@@ -496,7 +594,6 @@ NOTICE:
 --------------------------------------------------------------------------------
 
 Group: org.apache.ant Name: ant Version: 1.9.1
-Group: org.apache.ant Name: ant-launcher Version: 1.9.1
 
 NOTICE:
 | Apache Ant
@@ -508,497 +605,10 @@ NOTICE:
 
 --------------------------------------------------------------------------------
 
-Group: org.apache.avro Name: avro Version: 1.12.0
-
-NOTICE:
-| Apache Avro
-| Copyright 2009-2024 The Apache Software Foundation
-|
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: commons-dbcp Name: commons-dbcp Version: 1.4
-
-NOTICE:
-| Apache Commons DBCP
-| Copyright 2001-2010 The Apache Software Foundation
-|
-| This product includes software developed by
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: commons-daemon Name: commons-daemon Version: 1.0.13
-
-NOTICE:
-| Apache Commons Daemon
-| Copyright 1999-2013 The Apache Software Foundation
-|
-| This product includes software developed by
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: commons-lang Name: commons-lang Version: 2.6
-
-NOTICE:
-| Apache Commons Lang
-| Copyright 2001-2011 The Apache Software Foundation
-|
-| This product includes software developed by
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: commons-pool Name: commons-pool Version: 1.5.4
-
-NOTICE:
-| Apache Commons Pool
-| Copyright 1999-2009 The Apache Software Foundation
-|
-| This product includes software developed by
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.geronimo.specs Name: geronimo-annotation_1.0_spec Version: 1.1.1
-Group: org.apache.geronimo.specs Name: geronimo-jta_1.1_spec Version: 1.1.1
-Group: org.eclipse.jetty.aggregate Name: jetty-all Version: 7.6.0.v20120127
-
-NOTICE:
-| Apache Geronimo
-| Copyright 2003-2008 The Apache Software Foundation
-|
-| This product includes software developed by
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.httpcomponents Name: httpcore Version: 4.4
-
-NOTICE:
-| Apache HttpCore
-| Copyright 2005-2014 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-|
-|
-| This project contains annotations derived from JCIP-ANNOTATIONS
-| Copyright (c) 2005 Brian Goetz and Tim Peierls. See http://www.jcip.net
-
---------------------------------------------------------------------------------
-
-Group: org.apache.ivy Name: ivy Version: 2.5.2
-
-NOTICE:
-| Apache Ivy (TM)
-| Copyright 2007-2019,2022-2023 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-|
-| Portions of Ivy were originally developed at
-| Jayasoft SARL (http://www.jayasoft.fr/)
-| and are licensed to the Apache Software Foundation under the
-| "Software Grant License Agreement"
-|
-| SSH and SFTP support is provided by the JCraft JSch package,
-| which is open source software, available under
-| the terms of a BSD style license.
-| The original software and related information is available
-| at http://www.jcraft.com/jsch/.
-|
-| The Scp class is based on the SCPClient from the ganymed ssh
-| library. Which has been distributed under the BSD style license
-| included in the LICENSE file.
-
---------------------------------------------------------------------------------
-
-Group: commons-httpclient Name: commons-httpclient Version: 3.1
-
-NOTICE:
-| Apache Jakarta HttpClient
-| Copyright 1999-2007 The Apache Software Foundation
-|
-| This product includes software developed by
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: javax.jdo Name: jdo-api Version: 3.0.1
-
-NOTICE:
-| Apache Java Data Objects (JDO)
-| Copyright 2005-2006 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.logging.log4j Name: log4j-1.2-api Version: 2.22.0
-
-NOTICE:
-| Apache Log4j 1.x Compatibility API
-| Copyright 1999-2023 The Apache Software Foundation
-|
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.logging.log4j Name: log4j-api Version: 2.22.0
-
-NOTICE:
-| Apache Log4j API
-| Copyright 1999-2023 The Apache Software Foundation
-|
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.parquet Name: parquet-avro Version: 1.15.2
-
-NOTICE:
-| Apache Parquet Avro
-| Copyright 2014-2024 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-|
-| --------------------------------------------------------------------------------
-|
-| This product includes code from Apache Avro, which includes the following in
-| its NOTICE file:
-|
-|   Apache Avro
-|   Copyright 2010-2015 The Apache Software Foundation
-|
-|   This product includes software developed at
-|   The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.thrift Name: libthrift Version: 0.9.3
-
-NOTICE:
-| Apache Thrift
-| Copyright 2006-2010 The Apache Software Foundation.
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.velocity Name: velocity Version: 1.5
-
-NOTICE:
-| Apache Velocity
-|
-| Copyright (C) 2000-2007 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
 Group: com.github.joshelser Name: dropwizard-metrics-hadoop-metrics2-reporter Version: 0.1.2
 
 NOTICE:
 | Copyright 2016 Josh Elser
-
---------------------------------------------------------------------------------
-
-Group: org.apache.curator Name: curator-framework Version: 2.7.1
-
-NOTICE:
-| Curator Framework
-| Copyright 2011-2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: com.google.inject Name: guice Version: 3.0
-
-NOTICE:
-| Google Guice - Core Library
-| Copyright 2006-2011 Google, Inc.
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: com.google.inject.extensions Name: guice-assistedinject Version: 3.0
-
-NOTICE:
-| Google Guice - Extensions - AssistedInject
-| Copyright 2006-2011 Google, Inc.
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: com.google.inject.extensions Name: guice-servlet Version: 3.0
-
-NOTICE:
-| Google Guice - Extensions - Servlet
-| Copyright 2006-2011 Google, Inc.
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hbase Name: hbase-annotations Version: 1.1.1
-
-NOTICE:
-| HBase - Annotations
-| Copyright 2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hbase Name: hbase-client Version: 1.1.1
-
-NOTICE:
-| HBase - Client
-| Copyright 2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hbase Name: hbase-common Version: 1.1.1
-
-NOTICE:
-| HBase - Common
-| Copyright 2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hbase Name: hbase-protocol Version: 1.1.1
-
-NOTICE:
-| HBase - Protocol
-| Copyright 2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-common Version: 2.3.9
-
-NOTICE:
-| Hive Common
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-jdbc Version: 2.3.9
-
-NOTICE:
-| Hive JDBC
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-llap-client Version: 2.3.9
-
-NOTICE:
-| Hive Llap Client
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-llap-common Version: 2.3.9
-
-NOTICE:
-| Hive Llap Common
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-llap-server Version: 2.3.9
-
-NOTICE:
-| Hive Llap Server
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-llap-tez Version: 2.3.9
-
-NOTICE:
-| Hive Llap Tez
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-metastore Version: 2.3.9
-
-NOTICE:
-| Hive Metastore
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-serde Version: 2.3.9
-
-NOTICE:
-| Hive Serde
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-service Version: 2.3.9
-
-NOTICE:
-| Hive Service
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-service-rpc Version: 2.3.9
-
-NOTICE:
-| Hive Service RPC
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-shims Version: 2.3.9
-
-NOTICE:
-| Hive Shims
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive.shims Name: hive-shims-0.23 Version: 2.3.9
-
-NOTICE:
-| Hive Shims 0.23
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive.shims Name: hive-shims-common Version: 2.3.9
-
-NOTICE:
-| Hive Shims Common
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive.shims Name: hive-shims-scheduler Version: 2.3.9
-
-NOTICE:
-| Hive Shims Scheduler
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-storage-api Version: 2.4.0
-
-NOTICE:
-| Hive Storage API
-| Copyright 2017 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.hive Name: hive-vector-code-gen Version: 2.3.9
-
-NOTICE:
-| Hive Vector-Code-Gen Utilities
-| Copyright 2021 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.geronimo.specs Name: geronimo-jaspic_1.0_spec Version: 1.0
-
-NOTICE:
-| Java Authentication SPI for Containers
-| Copyright 2003-2009 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: org.apache.orc Name: orc-core Version: 1.3.4
-
-NOTICE:
-| ORC Core
-| Copyright 2013-2017 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
 
 --------------------------------------------------------------------------------
 
@@ -1021,155 +631,5 @@ NOTICE:
 | limitations under the License.
 |
 | This software includes projects with other licenses -- see `doc/LICENSE.md`.
-
---------------------------------------------------------------------------------
-
-Group: org.apache.slider Name: slider-core Version: 0.90.2-incubating
-
-NOTICE:
-| Slider Core
-| Copyright 2014-2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
-
---------------------------------------------------------------------------------
-
-Group: io.netty Name: netty Version: 3.7.0.Final
-
-NOTICE:
-| The Netty Project
-|                             =================
-|
-| Please visit the Netty web site for more information:
-|
-|   * http://netty.io/
-|
-| Copyright 2011 The Netty Project
-|
-| The Netty Project licenses this file to you under the Apache License,
-| version 2.0 (the "License"); you may not use this file except in compliance
-| with the License. You may obtain a copy of the License at:
-|
-| http://www.apache.org/licenses/LICENSE-2.0
-|
-| Unless required by applicable law or agreed to in writing, software
-| distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
-| WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
-| License for the specific language governing permissions and limitations
-| under the License.
-|
-| Also, please refer to each LICENSE.<component>.txt file, which is located in
-| the 'license' directory of the distribution file, for the license terms of the
-| components that this product depends on.
-|
-| -------------------------------------------------------------------------------
-| This product contains the extensions to Java Collections Framework which has
-| been derived from the works by JSR-166 EG, Doug Lea, and Jason T. Greene:
-|
-|   * LICENSE:
-|     * license/LICENSE.jsr166y.txt (Public Domain)
-|   * HOMEPAGE:
-|     * http://gee.cs.oswego.edu/cgi-bin/viewcvs.cgi/jsr166/
-|     * http://viewvc.jboss.org/cgi-bin/viewvc.cgi/jbosscache/experimental/jsr166/
-|
-| This product contains a modified version of Robert Harder's Public Domain
-| Base64 Encoder and Decoder, which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.base64.txt (Public Domain)
-|   * HOMEPAGE:
-|     * http://iharder.sourceforge.net/current/java/base64/
-|
-| This product contains a modified version of 'JZlib', a re-implementation of
-| zlib in pure Java, which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.jzlib.txt (BSD Style License)
-|   * HOMEPAGE:
-|     * http://www.jcraft.com/jzlib/
-|
-| This product optionally depends on 'Protocol Buffers', Google's data
-| interchange format, which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.protobuf.txt (New BSD License)
-|   * HOMEPAGE:
-|     * http://code.google.com/p/protobuf/
-|
-| This product optionally depends on 'SLF4J', a simple logging facade for Java,
-| which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.slf4j.txt (MIT License)
-|   * HOMEPAGE:
-|     * http://www.slf4j.org/
-|
-| This product optionally depends on 'Apache Commons Logging', a logging
-| framework, which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.commons-logging.txt (Apache License 2.0)
-|   * HOMEPAGE:
-|     * http://commons.apache.org/logging/
-|
-| This product optionally depends on 'Apache Log4J', a logging framework,
-| which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.log4j.txt (Apache License 2.0)
-|   * HOMEPAGE:
-|     * http://logging.apache.org/log4j/
-|
-| This product optionally depends on 'JBoss Logging', a logging framework,
-| which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.jboss-logging.txt (GNU LGPL 2.1)
-|   * HOMEPAGE:
-|     * http://anonsvn.jboss.org/repos/common/common-logging-spi/
-|
-| This product optionally depends on 'Apache Felix', an open source OSGi
-| framework implementation, which can be obtained at:
-|
-|   * LICENSE:
-|     * license/LICENSE.felix.txt (Apache License 2.0)
-|   * HOMEPAGE:
-|     * http://felix.apache.org/
-|
-| This product optionally depends on 'Webbit', a Java event based
-| WebSocket and HTTP server:
-|
-|   * LICENSE:
-|     * license/LICENSE.webbit.txt (BSD License)
-|   * HOMEPAGE:
-|     * https://github.com/joewalnes/webbit
-
---------------------------------------------------------------------------------
-
-Group: org.codehaus.jackson Name: jackson-core-asl Version: 1.9.13
-Group: org.codehaus.jackson Name: jackson-jaxrs Version: 1.9.13
-Group: org.codehaus.jackson Name: jackson-mapper-asl Version: 1.9.13
-Group: org.codehaus.jackson Name: jackson-xc Version: 1.9.13
-
-NOTICE:
-| This product currently only contains code developed by authors
-| of specific components, as identified by the source code files;
-| if such notes are missing files have been created by
-| Tatu Saloranta.
-|
-| For additional credits (generally to people who reported problems)
-| see CREDITS file.
-
---------------------------------------------------------------------------------
-
-Group: org.apache.htrace Name: htrace-core Version: 3.1.0-incubating
-
-NOTICE:
-| htrace-core
-| Copyright 2015 The Apache Software Foundation
-|
-| This product includes software developed at
-| The Apache Software Foundation (http://www.apache.org/).
 
 --------------------------------------------------------------------------------

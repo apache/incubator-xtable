@@ -26,6 +26,13 @@ import org.apache.xtable.model.schema.InternalField;
 /**
  * Captures column level statistics for a field.
  *
+ * <p>{@link #numNulls} and {@link #totalSize} are null when the source does not record them, so an
+ * unknown value is not mistaken for zero.
+ *
+ * <p>{@link #range} should not be null. When the source has no min or max for the column, for
+ * example when every value of the column in the file is null, set a range with null bounds ({@code
+ * Range.vector(null, null)}) and the targets will leave the bounds out.
+ *
  * @since 0.1
  */
 @Value
@@ -33,7 +40,7 @@ import org.apache.xtable.model.schema.InternalField;
 public class ColumnStat {
   InternalField field;
   Range range;
-  long numNulls;
+  Long numNulls;
   long numValues;
-  long totalSize;
+  Long totalSize;
 }

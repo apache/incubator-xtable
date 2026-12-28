@@ -62,9 +62,8 @@ import org.apache.hudi.stats.HoodieColumnRangeMetadata;
 import org.apache.hudi.stats.ValueMetadata;
 import org.apache.hudi.stats.XTableValueMetadata;
 
-import com.google.common.base.Preconditions;
-
 import org.apache.xtable.collectors.CustomCollectors;
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.exception.ReadException;
 import org.apache.xtable.model.schema.InternalType;
 import org.apache.xtable.model.stat.ColumnStat;
@@ -119,6 +118,9 @@ public class BaseFileUpdatesExtractor {
             meta -> tableMetadata);
     try (SyncableFileSystemView fsView = fileSystemViewManager.getFileSystemView(metaClient)) {
       return extractFromFsView(partitionedDataFiles, commit, fsView, metaClient, metadataConfig);
+    } catch (NotSupportedException ex) {
+      // keep the reason the files cannot be synced visible in the sync result
+      throw ex;
     } catch (Exception ex) {
       throw new ReadException(
           "Failed to extract snapshot changes for Hudi table at " + tableBasePath, ex);
@@ -286,18 +288,18 @@ public class BaseFileUpdatesExtractor {
     return file.getPartitionSubdirectory()
         .map(
             prefix -> {
-              Preconditions.checkArgument(
-                  partitionPath.endsWith(prefix),
-                  "File %s is not under its partition subdirectory %s",
-                  file.getPhysicalPath(),
-                  prefix);
+              if (!partitionPath.endsWith(prefix)) {
+                throw new IllegalArgumentException(
+                    String.format(
+                        "File %s is not under its partition subdirectory %s",
+                        file.getPhysicalPath(), prefix));
+              }
               return prefix.equals(partitionPath)
                   ? ""
                   : partitionPath.substring(0, partitionPath.length() - prefix.length() - 1);
             })
         .orElse(partitionPath);
   }
-
   /**
    * Checks if the file was created by Hudi. Assumes Hudi is creating files with the default fileId
    * length and format
@@ -309,6 +311,23 @@ public class BaseFileUpdatesExtractor {
     return HUDI_BASE_FILE_PATTERN.matcher(fileName).find();
   }
 
+  /**
+   * Returns the path of a data file relative to the table base path. Hudi registers every file by
+   * that path, so a file outside the base path cannot be registered.
+   */
+  private static String getRelativeFilePath(Path tableBasePath, Path filePath) {
+    String basePath = tableBasePath.toUri().getPath();
+    String path = filePath.toUri().getPath();
+    if (!path.startsWith(basePath + "/")) {
+      throw new NotSupportedException(
+          String.format(
+              "Data file %s is outside the Hudi table base path %s. The Hudi target needs every"
+                  + " data file under its base path.",
+              filePath, tableBasePath));
+    }
+    return path.substring(basePath.length() + 1);
+  }
+
   private WriteStatus toWriteStatus(
       Path tableBasePath,
       String commitTime,
@@ -317,11 +336,10 @@ public class BaseFileUpdatesExtractor {
       HoodieIndexVersion indexVersion) {
     WriteStatus writeStatus = new WriteStatus();
     Path path = new CachingPath(file.getPhysicalPath());
+    String filePath = getRelativeFilePath(tableBasePath, path);
     String partitionPath =
         partitionPathOptional.orElseGet(() -> getHudiPartitionPath(tableBasePath, file));
     String fileId = getFileId(file);
-    String filePath =
-        path.toUri().getPath().substring(tableBasePath.toUri().getPath().length() + 1);
     String fileName = path.getName();
     Optional<String> partitionSubdirectory = file.getPartitionSubdirectory();
     // For files under a partition subdirectory, encode it as the file-group prefix in the marker
@@ -356,14 +374,28 @@ public class BaseFileUpdatesExtractor {
 
   private Map<String, HoodieColumnRangeMetadata<Comparable>> convertColStats(
       String fileName, List<ColumnStat> columnStatMap, HoodieIndexVersion indexVersion) {
-    return columnStatMap.stream()
-        .filter(
-            entry ->
-                !InternalType.NON_SCALAR_TYPES.contains(entry.getField().getSchema().getDataType()))
+    List<ColumnStat> scalarColumnStats =
+        columnStatMap.stream()
+            .filter(
+                entry ->
+                    !InternalType.NON_SCALAR_TYPES.contains(
+                        entry.getField().getSchema().getDataType()))
+            .collect(Collectors.toList());
+    // Hudi's column stats index cannot store an unknown null count, and a count of 0 would let
+    // Hudi skip the file for IS NULL filters. Dropping only that column is not enough: when a
+    // query also filters on a column the file has stats for, Hudi gives the dropped column null
+    // bounds, and a range filter on it then skips the file. Hudi's data skipping always reads a
+    // file that is not in the index, so leave the whole file out.
+    if (scalarColumnStats.stream().anyMatch(columnStat -> columnStat.getNumNulls() == null)) {
+      return Collections.emptyMap();
+    }
+    return scalarColumnStats.stream()
         .map(
             columnStat -> {
               ValueMetadata valueMetadata =
                   XTableValueMetadata.getValueMetadata(columnStat, indexVersion);
+              // Hudi does not use the column size for pruning, so an unknown size is written as 0.
+              long totalSize = columnStat.getTotalSize() == null ? 0L : columnStat.getTotalSize();
               return HoodieColumnRangeMetadata.<Comparable>create(
                   fileName,
                   convertFromXTablePath(columnStat.getField().getPath()),
@@ -371,7 +403,7 @@ public class BaseFileUpdatesExtractor {
                   valueMetadata.standardizeJavaTypeAndPromote(columnStat.getRange().getMaxValue()),
                   columnStat.getNumNulls(),
                   columnStat.getNumValues(),
-                  columnStat.getTotalSize(),
+                  totalSize,
                   -1L,
                   valueMetadata);
             })

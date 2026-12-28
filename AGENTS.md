@@ -100,6 +100,7 @@ Current shaded modules include:
 - `xtable-aws`
 - `xtable-hive-metastore`
 - `xtable-hudi-support/xtable-hudi-support-extensions`
+- `xtable-spark-runtime` (the shaded jar is the main artifact, with relocations)
 - `xtable-utilities`
 
 `xtable-utilities` is intentionally skipped by `release/scripts/validate_shaded_license_coverage.sh` while it is not published. Keep its bundled metadata useful for local builds, but do not treat it as release-blocking until that artifact is published.
@@ -154,7 +155,10 @@ Notes:
 
 - The generator uses runtime dependency trees plus a small override table for old artifacts with incomplete Maven license metadata.
 - Category B licenses can be present in convenience binaries, but the validator will warn so they stay visible.
+- NOTICE-bundled reduces a dependency NOTICE that is pure ASF boilerplate to its project and copyright lines; any NOTICE with third-party content is copied verbatim.
 - Missing bundled metadata is treated as a failure.
+- Texts under `src/main/resources/META-INF/licenses/` are kept out of the thin jar, so each new one also needs an `IncludeResourceTransformer` in the module's shade config; the validator fails if one is missing.
+- A license text a bundled dependency ships for code it embeds fails validation until it is listed in `EMBEDDED_TEXTS` and that code is named in LICENSE-bundled.
 
 ## GitHub Actions
 
@@ -167,8 +171,11 @@ The license workflow runs:
 
 - `./mvnw apache-rat:check -B`
 - `release/scripts/validate_shaded_license_coverage.sh`
+- `release/scripts/validate_bundled_license_texts.py`, against the built bundles
 
 If you change dependency behavior, assume this workflow must still pass.
+
+If you change a license validator, it must fail rather than pass when it finds nothing to check.
 
 For non-dependency changes, expect the main Maven CI workflow to be the baseline bar. If you touch release scripts or contributor automation, also sanity-check the affected scripts locally when practical.
 

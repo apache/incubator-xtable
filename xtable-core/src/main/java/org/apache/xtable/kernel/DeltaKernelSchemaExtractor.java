@@ -185,9 +185,9 @@ public class DeltaKernelSchemaExtractor {
                     return InternalField.builder()
                         .name(field.getName())
                         .fieldId(fieldId)
-                        .storageName(storageName)
                         .parentPath(parentPath)
                         .schema(schema)
+                        .storageName(storageName)
                         .defaultValue(
                             field.isNullable() ? InternalField.Constants.NULL_DEFAULT_VALUE : null)
                         .build();
