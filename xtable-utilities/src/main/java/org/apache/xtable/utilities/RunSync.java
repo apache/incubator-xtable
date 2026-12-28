@@ -65,6 +65,7 @@ import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.iceberg.IcebergCatalogConfig;
 import org.apache.xtable.model.storage.TableFormat;
 import org.apache.xtable.model.sync.SyncMode;
+import org.apache.xtable.parquet.ParquetSourceConfig;
 import org.apache.xtable.reflection.ReflectionUtils;
 
 /**
@@ -180,6 +181,25 @@ public class RunSync {
     return targetProperties;
   }
 
+  /** Builds source properties using the partition spec key for the given source format. */
+  @VisibleForTesting
+  static Properties sourceProperties(String sourceFormat, DatasetConfig.Table table) {
+    Properties sourceProperties = new Properties();
+    if (table.getPartitionSpec() != null) {
+      String key =
+          TableFormat.PARQUET.equals(sourceFormat)
+              ? ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG
+              : HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG;
+      sourceProperties.put(key, table.getPartitionSpec());
+    }
+    if (table.getAllowUnsupportedDeletionVectors() != null) {
+      sourceProperties.put(
+          DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS,
+          table.getAllowUnsupportedDeletionVectors());
+    }
+    return sourceProperties;
+  }
+
   static void syncTableMetdata(
       DatasetConfig datasetConfig,
       List<String> tableFormatList,
@@ -192,7 +212,7 @@ public class RunSync {
           "Running sync for basePath {} for following table formats {}",
           table.getTableBasePath(),
           tableFormatList);
-      Properties sourceProperties = getSourceProperties(table);
+      Properties sourceProperties = sourceProperties(datasetConfig.getSourceFormat(), table);
 
       SourceTable sourceTable =
           sourceTableBuilder(table, catalogConfig, datasetConfig, sourceProperties);
@@ -209,20 +229,6 @@ public class RunSync {
         log.error("Error running sync for {}", table.getTableBasePath(), e);
       }
     }
-  }
-
-  @VisibleForTesting
-  static Properties getSourceProperties(DatasetConfig.Table table) {
-    Properties sourceProperties = new Properties();
-    if (table.getPartitionSpec() != null) {
-      sourceProperties.put(HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG, table.getPartitionSpec());
-    }
-    if (table.getAllowUnsupportedDeletionVectors() != null) {
-      sourceProperties.put(
-          DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS,
-          table.getAllowUnsupportedDeletionVectors());
-    }
-    return sourceProperties;
   }
 
   static DatasetConfig getDatasetConfig(String datasetConfigPath) throws IOException {

@@ -22,6 +22,7 @@ import static org.apache.xtable.model.storage.TableFormat.DELTA;
 import static org.apache.xtable.model.storage.TableFormat.HUDI;
 import static org.apache.xtable.model.storage.TableFormat.ICEBERG;
 import static org.apache.xtable.model.storage.TableFormat.PAIMON;
+import static org.apache.xtable.model.storage.TableFormat.PARQUET;
 
 import java.io.IOException;
 import java.net.URL;
@@ -46,6 +47,8 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import org.apache.xtable.conversion.CatalogConfig;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionSourceConfig;
+import org.apache.xtable.hudi.HudiSourceConfig;
+import org.apache.xtable.parquet.ParquetSourceConfig;
 import org.apache.xtable.utilities.RunSync.DatasetConfig;
 import org.apache.xtable.utilities.RunSync.TableFormatConverters;
 import org.apache.xtable.utilities.RunSync.TableFormatConverters.ConversionConfig;
@@ -110,7 +113,7 @@ class TestRunSync {
     DatasetConfig.Table table =
         DatasetConfig.Table.builder().allowUnsupportedDeletionVectors("true").build();
 
-    Properties sourceProperties = RunSync.getSourceProperties(table);
+    Properties sourceProperties = RunSync.sourceProperties(DELTA, table);
 
     Assertions.assertEquals(
         "true",
@@ -134,7 +137,7 @@ class TestRunSync {
             "datasets:\n  - allowUnsupportedDeletionVectors: " + configuredValue,
             DatasetConfig.class);
 
-    Properties sourceProperties = RunSync.getSourceProperties(config.getDatasets().get(0));
+    Properties sourceProperties = RunSync.sourceProperties(DELTA, config.getDatasets().get(0));
 
     Assertions.assertEquals(
         expected,
@@ -169,7 +172,7 @@ class TestRunSync {
 
     Assertions.assertNull(table.getAllowUnsupportedDeletionVectors());
     Assertions.assertNull(
-        RunSync.getSourceProperties(table)
+        RunSync.sourceProperties(DELTA, table)
             .getProperty(DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS));
   }
 
@@ -290,5 +293,22 @@ class TestRunSync {
     Assertions.assertEquals(2, catalogConfig.getCatalogOptions().size());
     Assertions.assertEquals("value1", catalogConfig.getCatalogOptions().get("option1"));
     Assertions.assertEquals("value2", catalogConfig.getCatalogOptions().get("option2"));
+  }
+
+  @Test
+  public void testPartitionSpecUsesSourceFormatKey() {
+    DatasetConfig.Table table = DatasetConfig.Table.builder().partitionSpec("region:VALUE").build();
+    Properties parquet = RunSync.sourceProperties(PARQUET, table);
+    Assertions.assertEquals(
+        "region:VALUE", parquet.getProperty(ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
+    Assertions.assertNull(parquet.getProperty(HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
+
+    Properties hudi = RunSync.sourceProperties(HUDI, table);
+    Assertions.assertEquals(
+        "region:VALUE", hudi.getProperty(HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
+    Assertions.assertNull(hudi.getProperty(ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
+
+    Assertions.assertTrue(
+        RunSync.sourceProperties(PARQUET, DatasetConfig.Table.builder().build()).isEmpty());
   }
 }
