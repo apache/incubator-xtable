@@ -50,6 +50,7 @@ import org.apache.hadoop.conf.Configuration;
 import com.fasterxml.jackson.annotation.JsonMerge;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.google.common.annotations.VisibleForTesting;
 
@@ -59,6 +60,7 @@ import org.apache.xtable.conversion.ConversionController;
 import org.apache.xtable.conversion.ConversionSourceProvider;
 import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.conversion.TargetTable;
+import org.apache.xtable.delta.DeltaConversionSourceConfig;
 import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.iceberg.IcebergCatalogConfig;
 import org.apache.xtable.model.storage.TableFormat;
@@ -179,16 +181,21 @@ public class RunSync {
     return targetProperties;
   }
 
-  /** Puts the partition spec under the config key that the given source format reads. */
+  /** Builds source properties using the partition spec key for the given source format. */
   @VisibleForTesting
-  static Properties sourceProperties(String sourceFormat, String partitionSpec) {
+  static Properties sourceProperties(String sourceFormat, DatasetConfig.Table table) {
     Properties sourceProperties = new Properties();
-    if (partitionSpec != null) {
+    if (table.getPartitionSpec() != null) {
       String key =
           TableFormat.PARQUET.equals(sourceFormat)
               ? ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG
               : HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG;
-      sourceProperties.put(key, partitionSpec);
+      sourceProperties.put(key, table.getPartitionSpec());
+    }
+    if (table.getAllowUnsupportedDeletionVectors() != null) {
+      sourceProperties.put(
+          DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS,
+          table.getAllowUnsupportedDeletionVectors());
     }
     return sourceProperties;
   }
@@ -205,8 +212,7 @@ public class RunSync {
           "Running sync for basePath {} for following table formats {}",
           table.getTableBasePath(),
           tableFormatList);
-      Properties sourceProperties =
-          sourceProperties(datasetConfig.getSourceFormat(), table.getPartitionSpec());
+      Properties sourceProperties = sourceProperties(datasetConfig.getSourceFormat(), table);
 
       SourceTable sourceTable =
           sourceTableBuilder(table, catalogConfig, datasetConfig, sourceProperties);
@@ -296,7 +302,7 @@ public class RunSync {
           () -> {
             try {
               runSync(cmd);
-            } catch (IOException ex) {
+            } catch (Exception ex) {
               log.error("Sync operation failed", ex);
             }
           },
@@ -419,6 +425,9 @@ public class RunSync {
        * xtable.hudi.target.secondary.index.column} for a {@link TableFormat#HUDI} target.
        */
       Map<String, Map<String, String>> targetProperties;
+
+      @JsonDeserialize(using = StrictBooleanStringDeserializer.class)
+      String allowUnsupportedDeletionVectors;
     }
   }
 

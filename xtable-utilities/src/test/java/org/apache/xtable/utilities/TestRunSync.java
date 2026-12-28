@@ -38,9 +38,15 @@ import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 
 import org.apache.xtable.conversion.CatalogConfig;
 import org.apache.xtable.conversion.TargetTable;
+import org.apache.xtable.delta.DeltaConversionSourceConfig;
 import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.parquet.ParquetSourceConfig;
 import org.apache.xtable.utilities.RunSync.DatasetConfig;
@@ -100,6 +106,74 @@ class TestRunSync {
     hudiProperties.setProperty("xtable.hudi.target.secondary.index.column", "email");
     Assertions.assertEquals(hudiProperties, targetTables.get(0).getAdditionalProperties());
     Assertions.assertEquals(new Properties(), targetTables.get(1).getAdditionalProperties());
+  }
+
+  @Test
+  public void testAllowUnsupportedDeletionVectorsSourceProperty() {
+    DatasetConfig.Table table =
+        DatasetConfig.Table.builder().allowUnsupportedDeletionVectors("true").build();
+
+    Properties sourceProperties = RunSync.sourceProperties(DELTA, table);
+
+    Assertions.assertEquals(
+        "true",
+        sourceProperties.getProperty(
+            DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "true, true",
+    "TRUE, true",
+    "'\"true\"', true",
+    "false, false",
+    "FALSE, false",
+    "'\"false\"', false"
+  })
+  public void testAllowUnsupportedDeletionVectorsAcceptsBooleanLiterals(
+      String configuredValue, String expected) throws IOException {
+    DatasetConfig config =
+        RunSync.YAML_MAPPER.readValue(
+            "datasets:\n  - allowUnsupportedDeletionVectors: " + configuredValue,
+            DatasetConfig.class);
+
+    Properties sourceProperties = RunSync.sourceProperties(DELTA, config.getDatasets().get(0));
+
+    Assertions.assertEquals(
+        expected,
+        sourceProperties.getProperty(
+            DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ture", "yes", "on", "1", "no", "off", "0"})
+  public void testAllowUnsupportedDeletionVectorsRejectsInvalidValues(String invalidValue) {
+    InvalidFormatException exception =
+        Assertions.assertThrows(
+            InvalidFormatException.class,
+            () ->
+                RunSync.YAML_MAPPER.readValue(
+                    "datasets:\n  - allowUnsupportedDeletionVectors: " + invalidValue,
+                    DatasetConfig.class));
+
+    Assertions.assertTrue(exception.getPathReference().contains("allowUnsupportedDeletionVectors"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "datasets:\n  - tableName: test",
+        "datasets:\n  - allowUnsupportedDeletionVectors: null"
+      })
+  public void testAllowUnsupportedDeletionVectorsAllowsMissingAndNullValues(String yaml)
+      throws IOException {
+    DatasetConfig config = RunSync.YAML_MAPPER.readValue(yaml, DatasetConfig.class);
+    DatasetConfig.Table table = config.getDatasets().get(0);
+
+    Assertions.assertNull(table.getAllowUnsupportedDeletionVectors());
+    Assertions.assertNull(
+        RunSync.sourceProperties(DELTA, table)
+            .getProperty(DeltaConversionSourceConfig.ALLOW_UNSUPPORTED_DELETION_VECTORS));
   }
 
   /** Tests that the default hadoop configs are loaded. */
@@ -223,16 +297,18 @@ class TestRunSync {
 
   @Test
   public void testPartitionSpecUsesSourceFormatKey() {
-    Properties parquet = RunSync.sourceProperties(PARQUET, "region:VALUE");
+    DatasetConfig.Table table = DatasetConfig.Table.builder().partitionSpec("region:VALUE").build();
+    Properties parquet = RunSync.sourceProperties(PARQUET, table);
     Assertions.assertEquals(
         "region:VALUE", parquet.getProperty(ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
     Assertions.assertNull(parquet.getProperty(HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
 
-    Properties hudi = RunSync.sourceProperties(HUDI, "region:VALUE");
+    Properties hudi = RunSync.sourceProperties(HUDI, table);
     Assertions.assertEquals(
         "region:VALUE", hudi.getProperty(HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
     Assertions.assertNull(hudi.getProperty(ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG));
 
-    Assertions.assertTrue(RunSync.sourceProperties(PARQUET, null).isEmpty());
+    Assertions.assertTrue(
+        RunSync.sourceProperties(PARQUET, DatasetConfig.Table.builder().build()).isEmpty());
   }
 }
