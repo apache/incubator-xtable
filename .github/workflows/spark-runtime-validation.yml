@@ -58,6 +58,9 @@ jobs:
           java-version: '11'
           distribution: 'temurin'
           cache: maven
+          # Only `main` saves. Each pull request otherwise writes its own ~2.2 GB
+          # entry, which together push the repository past its 10 GB cache budget.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Cache Spark distribution
         uses: actions/cache@v6
@@ -83,4 +86,5 @@ jobs:
       - name: Run xtable-spark-runtime bundle IT
         env:
           SPARK_LOCAL_IP: "127.0.0.1"
-        run: ./mvnw verify -ntp -B -pl xtable-spark-runtime
+        # spark-submit gets the Hudi bundle built for its own Spark version, as users pass it
+        run: ./mvnw verify -ntp -B -pl xtable-spark-runtime -Dengine.spark.version.prefix="${SPARK_VERSION%.*}"
