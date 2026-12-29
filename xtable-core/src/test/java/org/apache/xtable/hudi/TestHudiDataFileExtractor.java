@@ -27,8 +27,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.net.URI;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.Test;
@@ -40,6 +44,7 @@ import org.apache.hudi.common.table.HoodieTableMetaClient;
 import org.apache.hudi.common.table.timeline.HoodieInstant;
 import org.apache.hudi.common.table.timeline.HoodieTimeline;
 import org.apache.hudi.common.table.timeline.versioning.v2.InstantComparatorV2;
+import org.apache.hudi.storage.HoodieStorage;
 import org.apache.hudi.storage.StoragePath;
 import org.apache.hudi.storage.hadoop.HadoopStorageConfiguration;
 
@@ -148,6 +153,31 @@ class TestHudiDataFileExtractor {
     verify(timeline, times(1)).readCommitMetadata(prevInstant);
   }
 
+  @Test
+  void getRemovedFiles_returnsQualifiedLiteralPaths() {
+    HoodieTableMetaClient metaClient = mockMetaClient("/tmp/test-table");
+    HoodieStorage storage = mock(HoodieStorage.class);
+    when(metaClient.getStorage()).thenReturn(storage);
+    when(storage.getUri()).thenReturn(URI.create("file:///"));
+    HudiDataFileExtractor extractor =
+        new HudiDataFileExtractor(metaClient, mock(PathBasedPartitionValuesExtractor.class), null);
+    String fileName = "fg-1_0-0-0_20230101000000000.parquet";
+
+    List<InternalDataFile> removedFiles =
+        extractor.getRemovedFiles(
+            "level=a b%3Ac",
+            Arrays.asList(
+                "/tmp/test-table/level=a b%3Ac/" + fileName,
+                "file:/tmp/test-table/level=a b%3Ac/" + fileName,
+                "/tmp/test-table/level=a b%3Ac/.fg-1_20230101000000000.log.1_0-0-0"),
+            Collections.emptyList());
+
+    String expected = "file:/tmp/test-table/level=a b%3Ac/" + fileName;
+    assertEquals(
+        Arrays.asList(expected, expected),
+        removedFiles.stream().map(InternalDataFile::getPhysicalPath).collect(Collectors.toList()));
+  }
+
   private static HoodieCommitMetadata singleStatCommit(
       String partition, String fileId, String path) {
     HoodieWriteStat stat = new HoodieWriteStat();
@@ -159,12 +189,16 @@ class TestHudiDataFileExtractor {
   }
 
   private static HudiDataFileExtractor buildExtractorWithBasePath(String basePathStr) {
+    return new HudiDataFileExtractor(mockMetaClient(basePathStr), null, null);
+  }
+
+  private static HoodieTableMetaClient mockMetaClient(String basePathStr) {
     HoodieTableMetaClient metaClient = mock(HoodieTableMetaClient.class);
     HoodieTableConfig tableConfig = mock(HoodieTableConfig.class);
     doReturn(new HadoopStorageConfiguration(new Configuration())).when(metaClient).getStorageConf();
     when(metaClient.getTableConfig()).thenReturn(tableConfig);
     when(tableConfig.isMetadataTableAvailable()).thenReturn(false);
     when(metaClient.getBasePath()).thenReturn(new StoragePath(basePathStr));
-    return new HudiDataFileExtractor(metaClient, null, null);
+    return metaClient;
   }
 }
