@@ -109,8 +109,8 @@ new XTableSyncService()
 </TabItem>
 </Tabs>
 
-On Spark 3.5 the example's Delta target needs `.useDeltaKernel(true)` on the spec, see
-[Spark version support](#spark-version-support).
+On Spark 3.5, add `.useDeltaKernel(true)` before `.build()` in either example. See
+[Spark version support](#spark-version-support) for the required Delta Kernel jars.
 
 To compile against these classes, add the same Maven coordinates to your build with `provided`
 scope.
@@ -231,14 +231,16 @@ Spark versions below. Delta is the only engine whose implementation depends on t
 
 | Spark version | Hudi and Iceberg | Delta implementation |
 | --- | :---: | --- |
-| 3.4.x | ✅ | Delta Standalone |
+| 3.4.x | ✅ | `delta-core` |
 | 3.5.x and newer | ✅ | [Delta Kernel](https://docs.delta.io/latest/delta-kernel.html) |
 
-Delta Standalone doesn't run on Spark 3.5. On 3.5 and newer, `XTableSparkSync` routes a Delta
-source or target through Delta Kernel with no flag needed. `XTableSyncService` doesn't check the
-Spark version, so a job that calls it with a Delta source or target on Spark 3.5 has to set
-`.useDeltaKernel(true)` on the `TableSyncSpec`. To use Kernel on Spark 3.4 as well, pass
-`--usedeltakernel` to `XTableSparkSync`, or set the same option on the `TableSyncSpec`.
+The `delta-core` implementation doesn't run on Spark 3.5. On 3.5 and newer, `XTableSparkSync`
+routes a Delta source or target through Delta Kernel with no flag needed. `XTableSyncService`
+doesn't check the Spark version, so for a job that calls it with a Delta source or target on Spark
+3.5, we recommend setting `.useDeltaKernel(true)` on the `TableSyncSpec`. A Delta target can also
+select Kernel with `xtable.delta.target.use_kernel` set to `true` in its `targetProperties`, but a
+Delta source only reads the spec flag. To use Kernel on Spark 3.4 as well, pass `--usedeltakernel`
+to `XTableSparkSync`, or set `.useDeltaKernel(true)` on the `TableSyncSpec`.
 
 Delta Kernel is not part of the Delta Spark jars. When the sync uses Kernel, add
 `io.delta:delta-kernel-api:4.0.0` and `io.delta:delta-kernel-defaults:4.0.0` to the classpath, or
