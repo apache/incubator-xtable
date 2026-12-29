@@ -18,6 +18,7 @@
  
 package org.apache.xtable.spark;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -37,13 +38,19 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import org.apache.xtable.conversion.ConversionConfig;
+import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionTargetConfig;
+import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.model.sync.ErrorDetails;
+import org.apache.xtable.model.sync.SyncMode;
 import org.apache.xtable.model.sync.SyncResult;
 import org.apache.xtable.model.sync.SyncStatusCode;
+import org.apache.xtable.parquet.ParquetSourceConfig;
 
 class XTableSparkSyncTest {
 
@@ -229,6 +236,53 @@ class XTableSparkSyncTest {
             Collections.singletonMap(
                 "xtable.hudi.target.secondary.index.column", "c_email_address")),
         config.datasets.get(0).targetProperties);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  void incrementalSyncDefaultsMissingOrEmptySourceOptions(String option) {
+    TableSyncSpec spec =
+        TableSyncSpec.builder()
+            .key("orders")
+            .basePath("/warehouse/orders")
+            .dataPath(option)
+            .partitionSpec(option)
+            .namespace(new String[] {"org", "sales"})
+            .sourceFormat("PARQUET")
+            .targets(Collections.singletonList("HUDI"))
+            .build();
+
+    ConversionConfig config = XTableSyncService.buildConversionConfig(spec);
+    SourceTable source = config.getSourceTable();
+
+    assertEquals(SyncMode.INCREMENTAL, config.getSyncMode());
+    assertEquals("file:///warehouse/orders", source.getDataPath());
+    assertEquals(source.getDataPath(), config.getTargetTables().get(0).getBasePath());
+    assertArrayEquals(new String[] {"org", "sales"}, source.getNamespace());
+    assertTrue(source.getAdditionalProperties().isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "HUDI," + HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG,
+    "PARQUET," + ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG
+  })
+  void incrementalSyncKeepsPartitionSpecOnSourceOnly(String sourceFormat, String key) {
+    TableSyncSpec spec =
+        TableSyncSpec.builder()
+            .key("orders")
+            .basePath("/warehouse/orders")
+            .sourceFormat(sourceFormat)
+            .partitionSpec("region:VALUE")
+            .targets(Collections.singletonList("ICEBERG"))
+            .build();
+
+    ConversionConfig config = XTableSyncService.buildConversionConfig(spec);
+
+    assertEquals(
+        Collections.singletonMap(key, "region:VALUE"),
+        config.getSourceTable().getAdditionalProperties());
+    assertTrue(config.getTargetTables().get(0).getAdditionalProperties().isEmpty());
   }
 
   @Test

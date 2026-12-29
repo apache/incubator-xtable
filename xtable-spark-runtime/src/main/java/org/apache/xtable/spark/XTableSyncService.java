@@ -18,33 +18,27 @@
  
 package org.apache.xtable.spark;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 
 import lombok.extern.log4j.Log4j2;
 
 import org.apache.hadoop.conf.Configuration;
 
+import com.google.common.base.Strings;
+
 import org.apache.xtable.conversion.ConversionConfig;
 import org.apache.xtable.conversion.ConversionController;
 import org.apache.xtable.conversion.ConversionSourceProvider;
 import org.apache.xtable.conversion.ConversionUtils;
-import org.apache.xtable.conversion.SourceTable;
-import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionSourceProvider;
-import org.apache.xtable.delta.DeltaConversionTargetConfig;
 import org.apache.xtable.hudi.HudiConversionSourceProvider;
-import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.iceberg.IcebergConversionSourceProvider;
 import org.apache.xtable.kernel.DeltaKernelConversionSourceProvider;
 import org.apache.xtable.model.storage.TableFormat;
-import org.apache.xtable.model.sync.SyncMode;
 import org.apache.xtable.model.sync.SyncResult;
 import org.apache.xtable.paimon.PaimonConversionSourceProvider;
 import org.apache.xtable.parquet.ParquetConversionSourceProvider;
-import org.apache.xtable.parquet.ParquetSourceConfig;
 
 /**
  * Runs an incremental {@link ConversionController#sync} for a {@link TableSyncSpec}. The sync falls
@@ -72,43 +66,17 @@ public class XTableSyncService {
 
   // package-private for unit testing
   static ConversionConfig buildConversionConfig(TableSyncSpec spec) {
-    Properties sourceProperties = new Properties();
-    if (spec.getPartitionSpec() != null && !spec.getPartitionSpec().isEmpty()) {
-      if (TableFormat.PARQUET.equals(spec.getSourceFormat())) {
-        sourceProperties.put(
-            ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG, spec.getPartitionSpec());
-      } else {
-        sourceProperties.put(HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG, spec.getPartitionSpec());
-      }
-    }
-    String dataPath =
-        spec.getDataPath() != null && !spec.getDataPath().isEmpty()
-            ? spec.getDataPath()
-            : spec.getBasePath();
-    SourceTable sourceTable =
-        SourceTable.builder()
-            .name(spec.getKey())
-            .basePath(spec.getBasePath())
-            .dataPath(dataPath)
-            .namespace(spec.getNamespace())
-            .formatName(spec.getSourceFormat())
-            .additionalProperties(sourceProperties)
-            .build();
-
-    List<TargetTable> targetTables =
-        ConversionUtils.buildTargetTables(
-            sourceTable, spec.getTargets(), spec.getTargetProperties(), String::equalsIgnoreCase);
-    if (spec.isUseDeltaKernel()) {
-      for (TargetTable target : targetTables) {
-        target
-            .getAdditionalProperties()
-            .setProperty(DeltaConversionTargetConfig.USE_KERNEL, Boolean.TRUE.toString());
-      }
-    }
-    return ConversionConfig.builder()
-        .sourceTable(sourceTable)
-        .targetTables(targetTables)
-        .syncMode(SyncMode.INCREMENTAL)
+    return ConversionUtils.incrementalSync()
+        .tableName(spec.getKey())
+        .basePath(spec.getBasePath())
+        .dataPath(Strings.emptyToNull(spec.getDataPath()))
+        .namespace(spec.getNamespace())
+        .sourceFormat(spec.getSourceFormat())
+        .partitionSpec(Strings.emptyToNull(spec.getPartitionSpec()))
+        .targetFormats(spec.getTargets())
+        .targetProperties(spec.getTargetProperties())
+        .formatMatches(String::equalsIgnoreCase)
+        .useDeltaKernel(spec.isUseDeltaKernel())
         .build();
   }
 

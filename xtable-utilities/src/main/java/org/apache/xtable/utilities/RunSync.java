@@ -25,7 +25,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -56,13 +55,8 @@ import org.apache.xtable.conversion.ConversionConfig;
 import org.apache.xtable.conversion.ConversionController;
 import org.apache.xtable.conversion.ConversionSourceProvider;
 import org.apache.xtable.conversion.ConversionUtils;
-import org.apache.xtable.conversion.SourceTable;
-import org.apache.xtable.conversion.TargetTable;
-import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.iceberg.IcebergCatalogConfig;
 import org.apache.xtable.model.storage.TableFormat;
-import org.apache.xtable.model.sync.SyncMode;
-import org.apache.xtable.parquet.ParquetSourceConfig;
 import org.apache.xtable.reflection.ReflectionUtils;
 
 /**
@@ -124,38 +118,18 @@ public class RunSync {
       CatalogConfig catalogConfig,
       String sourceFormat,
       @NonNull List<String> targetFormats) {
-    SourceTable sourceTable =
-        SourceTable.builder()
-            .name(table.getTableName())
-            .basePath(table.getTableBasePath())
-            .namespace(table.getNamespace() == null ? null : table.getNamespace().split("\\."))
-            .dataPath(table.getTableDataPath())
-            .catalogConfig(catalogConfig)
-            .additionalProperties(sourceProperties(sourceFormat, table.getPartitionSpec()))
-            .formatName(sourceFormat)
-            .build();
-    List<TargetTable> targetTables =
-        ConversionUtils.buildTargetTables(
-            sourceTable, targetFormats, table.getTargetProperties(), String::equals);
-    return ConversionConfig.builder()
-        .sourceTable(sourceTable)
-        .targetTables(targetTables)
-        .syncMode(SyncMode.INCREMENTAL)
+    return ConversionUtils.incrementalSync()
+        .tableName(table.getTableName())
+        .basePath(table.getTableBasePath())
+        .dataPath(table.getTableDataPath())
+        .namespace(table.getNamespace() == null ? null : table.getNamespace().split("\\."))
+        .catalogConfig(catalogConfig)
+        .sourceFormat(sourceFormat)
+        .partitionSpec(table.getPartitionSpec())
+        .targetFormats(targetFormats)
+        .targetProperties(table.getTargetProperties())
+        .formatMatches(String::equals)
         .build();
-  }
-
-  /** Puts the partition spec under the config key that the given source format reads. */
-  @VisibleForTesting
-  static Properties sourceProperties(String sourceFormat, String partitionSpec) {
-    Properties sourceProperties = new Properties();
-    if (partitionSpec != null) {
-      String key =
-          TableFormat.PARQUET.equals(sourceFormat)
-              ? ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG
-              : HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG;
-      sourceProperties.put(key, partitionSpec);
-    }
-    return sourceProperties;
   }
 
   static void syncTableMetdata(
