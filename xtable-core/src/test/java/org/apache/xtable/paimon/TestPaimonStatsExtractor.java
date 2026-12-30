@@ -136,6 +136,16 @@ public class TestPaimonStatsExtractor {
     ColumnStat descriptionStat = getColumnStat(stats, "description");
     assertEquals(Range.vector(minDescription, maxDescription), descriptionStat.getRange());
     assertEquals(0, descriptionStat.getNumNulls());
+
+    // Verify "event_time" stats (TIMESTAMP without time zone)
+    Timestamp minEventTime =
+        rows.stream().map(r -> r.getTimestamp(7, 6)).min(Timestamp::compareTo).get();
+    Timestamp maxEventTime =
+        rows.stream().map(r -> r.getTimestamp(7, 6)).max(Timestamp::compareTo).get();
+    ColumnStat eventTimeStat = getColumnStat(stats, "event_time");
+    assertEquals(
+        Range.vector(minEventTime.toMicros(), maxEventTime.toMicros()), eventTimeStat.getRange());
+    assertEquals(0, eventTimeStat.getNumNulls());
   }
 
   @Test
@@ -163,10 +173,11 @@ public class TestPaimonStatsExtractor {
     assertEquals("updated_at", stats.get(4).getField().getName());
     assertEquals("is_active", stats.get(5).getField().getName());
     assertEquals("description", stats.get(6).getField().getName());
-    assertEquals("level", stats.get(7).getField().getName());
+    assertEquals("event_time", stats.get(7).getField().getName());
+    assertEquals("level", stats.get(8).getField().getName());
 
     // check stats range for the partition column (level)
-    assertEquals(Range.scalar(GenericTable.LEVEL_VALUES.get(0)), stats.get(7).getRange());
+    assertEquals(Range.scalar(GenericTable.LEVEL_VALUES.get(0)), stats.get(8).getRange());
   }
 
   @Test

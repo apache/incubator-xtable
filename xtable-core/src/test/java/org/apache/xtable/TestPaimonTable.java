@@ -140,6 +140,7 @@ public class TestPaimonTable implements GenericTable<GenericRow, String> {
             .column("updated_at", DataTypes.TIMESTAMP_WITH_LOCAL_TIME_ZONE())
             .column("is_active", DataTypes.BOOLEAN())
             .column("description", DataTypes.VARCHAR(255))
+            .column("event_time", DataTypes.TIMESTAMP(6))
             .option("bucket", "1")
             .option("bucket-key", "id")
             .option("full-compaction.delta-commits", "1")
@@ -174,7 +175,8 @@ public class TestPaimonTable implements GenericTable<GenericRow, String> {
       } else if (field.type() instanceof LocalZonedTimestampType) {
         rowValues.add(Timestamp.fromEpochMillis(System.currentTimeMillis()));
       } else if (field.type() instanceof TimestampType) {
-        rowValues.add(Timestamp.fromLocalDateTime(LocalDateTime.of(2024, 1, 1, 10, 0, rowIdx)));
+        rowValues.add(
+            Timestamp.fromLocalDateTime(LocalDateTime.of(2024, 1, 1, 10, 0).plusSeconds(rowIdx)));
       } else if (field.type() instanceof BooleanType) {
         rowValues.add(random.nextBoolean());
       } else {
