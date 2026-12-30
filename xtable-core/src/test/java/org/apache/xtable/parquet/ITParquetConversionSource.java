@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -58,6 +59,7 @@ import org.apache.hadoop.fs.LocatedFileStatus;
 import org.apache.hadoop.fs.RemoteIterator;
 import org.apache.spark.SparkConf;
 import org.apache.spark.api.java.JavaSparkContext;
+import org.apache.spark.sql.DataFrameReader;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.RowFactory;
@@ -95,6 +97,8 @@ import org.apache.xtable.model.TableChange;
 import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.TableFormat;
 import org.apache.xtable.model.sync.SyncMode;
+import org.apache.xtable.model.sync.SyncResult;
+import org.apache.xtable.model.sync.SyncStatusCode;
 
 public class ITParquetConversionSource {
   public static final String PARTITION_FIELD_SPEC_CONFIG =
@@ -434,6 +438,69 @@ public class ITParquetConversionSource {
             String.format(
                 "Datasets are not equivalent when reading from Spark. Source: %s, Target: %s",
                 sourceFormat, format));
+      }
+    }
+  }
+
+  @Test
+  void testSyncWithPathOnlyValuePartitions() {
+    String tableName = getTableName();
+    Path dataPath = tempDir.resolve("path_only_partitions");
+    StructType schema =
+        new StructType()
+            .add("id", DataTypes.IntegerType, false)
+            .add("region", DataTypes.StringType, true)
+            .add("bucket", DataTypes.IntegerType, true);
+    List<Row> expected = new ArrayList<>();
+    List<String> targets = Arrays.asList(ICEBERG, DELTA, HUDI);
+    try (GenericTable<?, ?> table =
+        GenericTable.getInstance(tableName, dataPath, sparkSession, jsc, PARQUET, true)) {
+      for (SyncMode mode : Arrays.asList(SyncMode.FULL, SyncMode.INCREMENTAL)) {
+        List<Row> batch =
+            mode == SyncMode.FULL
+                ? Arrays.asList(RowFactory.create(1, "eu", 7), RowFactory.create(2, null, 8))
+                : Arrays.asList(RowFactory.create(3, "us", null), RowFactory.create(4, "eu", 7));
+        expected.addAll(batch);
+        sparkSession
+            .createDataFrame(batch, schema)
+            .write()
+            .partitionBy("region", "bucket")
+            .mode(SaveMode.Append)
+            .parquet(table.getDataPath());
+        ConversionConfig config =
+            getTableSyncConfig(
+                PARQUET,
+                mode,
+                tableName,
+                table,
+                targets,
+                "region:VALUE:STRING,bucket:VALUE:INT",
+                null);
+        Map<String, SyncResult> results =
+            new ConversionController(jsc.hadoopConfiguration())
+                .sync(config, getConversionSourceProvider(PARQUET));
+        for (String target : targets) {
+          SyncResult result = results.get(target);
+          assertEquals(
+              SyncStatusCode.SUCCESS,
+              result.getTableFormatSyncStatus().getStatusCode(),
+              target + ": " + result.getErrorMessage());
+          assertEquals(mode, result.getMode(), target);
+          DataFrameReader reader = sparkSession.read().format(target.toLowerCase());
+          if (target.equals(HUDI)) {
+            reader
+                .option(HoodieMetadataConfig.ENABLE.key(), "true")
+                .option("hoodie.datasource.read.extract.partition.values.from.path", "true");
+          }
+          Dataset<Row> actual = reader.load(table.getDataPath()).select("id", "region", "bucket");
+          assertEquals(expected, actual.orderBy("id").collectAsList(), target);
+          if (mode == SyncMode.INCREMENTAL) {
+            assertEquals(
+                Arrays.asList(expected.get(0), expected.get(3)),
+                actual.filter("bucket = 7").orderBy("id").collectAsList(),
+                target);
+          }
+        }
       }
     }
   }

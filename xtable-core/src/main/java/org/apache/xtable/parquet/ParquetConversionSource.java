@@ -20,6 +20,7 @@ package org.apache.xtable.parquet;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -52,6 +53,7 @@ import org.apache.xtable.model.InstantsForIncrementalSync;
 import org.apache.xtable.model.InternalSnapshot;
 import org.apache.xtable.model.InternalTable;
 import org.apache.xtable.model.TableChange;
+import org.apache.xtable.model.schema.InternalField;
 import org.apache.xtable.model.schema.InternalPartitionField;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.storage.DataLayoutStrategy;
@@ -88,6 +90,16 @@ public class ParquetConversionSource implements ConversionSource<Long> {
     MessageType parquetSchema = parquetMetadataExtractor.getSchema(parquetMetadata);
     InternalSchema schema = schemaExtractor.toInternalSchema(parquetSchema, "");
     List<InternalPartitionField> partitionFields = partitionSpecExtractor.spec(schema);
+    List<InternalField> pathOnlyFields =
+        partitionFields.stream()
+            .filter(ParquetPartitionSpecExtractor::isPathOnly)
+            .map(InternalPartitionField::getSourceField)
+            .collect(Collectors.toList());
+    if (!pathOnlyFields.isEmpty()) {
+      List<InternalField> fields = new ArrayList<>(schema.getFields());
+      fields.addAll(pathOnlyFields);
+      schema = schema.toBuilder().fields(fields).build();
+    }
 
     DataLayoutStrategy dataLayoutStrategy =
         partitionFields.isEmpty()
@@ -112,36 +124,22 @@ public class ParquetConversionSource implements ConversionSource<Long> {
     return createInternalTableFromFile(file);
   }
 
-  private Stream<InternalDataFile> getInternalDataFiles(
-      Stream<LocatedFileStatus> parquetFiles, InternalSchema schema) {
-    return parquetFiles.map(
-        file -> {
-          ParquetMetadata parquetMetadata =
-              parquetMetadataExtractor.readParquetMetadata(hadoopConf, file.getPath());
-          return InternalDataFile.builder()
-              .physicalPath(file.getPath().toString())
-              .fileFormat(FileFormat.APACHE_PARQUET)
-              .fileSizeBytes(file.getLen())
-              .recordCount(parquetMetadataExtractor.getRowCount(parquetMetadata))
-              .partitionValues(
-                  partitionValueExtractor.extractPartitionValues(
-                      partitionSpecExtractor.spec(schema),
-                      HudiPathUtils.getPartitionPath(new Path(basePath), file.getPath())))
-              .lastModified(file.getModificationTime())
-              .columnStats(parquetStatsExtractor.getStatsForFile(parquetMetadata, schema))
-              .build();
-        });
-  }
-
   public InternalDataFile createInternalDataFileFromParquetFile(
       FileStatus parquetFile, InternalSchema schema) {
+    return createInternalDataFileFromParquetFile(
+        parquetFile, schema, partitionSpecExtractor.spec(schema));
+  }
+
+  private InternalDataFile createInternalDataFileFromParquetFile(
+      FileStatus parquetFile, InternalSchema schema, List<InternalPartitionField> partitionFields) {
     ParquetMetadata parquetMetadata =
         parquetMetadataExtractor.readParquetMetadata(hadoopConf, parquetFile.getPath());
     return InternalDataFile.builder()
         .physicalPath(parquetFile.getPath().toString())
+        .fileFormat(FileFormat.APACHE_PARQUET)
         .partitionValues(
             partitionValueExtractor.extractPartitionValues(
-                partitionSpecExtractor.spec(schema),
+                partitionFields,
                 HudiPathUtils.getPartitionPath(new Path(basePath), parquetFile.getPath())))
         .lastModified(parquetFile.getModificationTime())
         .fileSizeBytes(parquetFile.getLen())
@@ -189,7 +187,8 @@ public class ParquetConversionSource implements ConversionSource<Long> {
     InternalTable internalTable = createInternalTableFromFile(mostRecentFile);
     for (FileStatus tableStatus : tableChangesAfter) {
       InternalDataFile currentDataFile =
-          createInternalDataFileFromParquetFile(tableStatus, internalTable.getReadSchema());
+          createInternalDataFileFromParquetFile(
+              tableStatus, internalTable.getReadSchema(), internalTable.getPartitioningFields());
       addedInternalDataFiles.add(currentDataFile);
     }
 
@@ -223,7 +222,11 @@ public class ParquetConversionSource implements ConversionSource<Long> {
         getParquetFiles(hadoopConf, basePath).collect(Collectors.toList());
     InternalTable table = getMostRecentTable(parquetFiles.stream());
     Stream<InternalDataFile> internalDataFiles =
-        getInternalDataFiles(parquetFiles.stream(), table.getReadSchema());
+        parquetFiles.stream()
+            .map(
+                file ->
+                    createInternalDataFileFromParquetFile(
+                        file, table.getReadSchema(), table.getPartitioningFields()));
     return InternalSnapshot.builder()
         .table(table)
         .sourceIdentifier(
