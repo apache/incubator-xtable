@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -82,6 +83,7 @@ import org.apache.xtable.model.stat.Range;
 import org.apache.xtable.model.storage.DataLayoutStrategy;
 import org.apache.xtable.model.storage.FileFormat;
 import org.apache.xtable.model.storage.InternalDataFile;
+import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
 import org.apache.xtable.model.sync.SyncResult;
@@ -104,22 +106,8 @@ public class TestDeltaKernelSync {
 
   @BeforeEach
   public void setup() throws IOException {
-    tableName = "test-" + UUID.randomUUID();
-    basePath = tempDir.resolve(tableName);
-    Files.createDirectories(basePath);
-
-    Configuration hadoopConf = new Configuration();
-    engine = DefaultEngine.create(hadoopConf);
-
-    conversionTarget =
-        new DeltaKernelConversionTarget(
-            TargetTable.builder()
-                .name(tableName)
-                .basePath(basePath.toString())
-                .metadataRetention(Duration.of(1, ChronoUnit.HOURS))
-                .formatName(TableFormat.DELTA)
-                .build(),
-            engine);
+    engine = DefaultEngine.create(new Configuration());
+    useBasePath("test-" + UUID.randomUUID());
   }
 
   @Test
@@ -570,6 +558,54 @@ public class TestDeltaKernelSync {
     return Table.forPath(engine, basePath.toString()).getLatestSnapshot(engine).getSchema();
   }
 
+  @Test
+  public void testPathsWithSpecialCharacters() throws Exception {
+    useBasePath("table with space-" + UUID.randomUUID());
+    InternalTable table =
+        getInternalTable(tableName, basePath, getInternalSchema(), null, LAST_COMMIT_TIME);
+    Set<InternalDataFile> removed = new HashSet<>();
+    Set<InternalDataFile> retained = new HashSet<>();
+    for (String directory :
+        Arrays.asList("s=level 1", "s=10%3A00", "s=10:00", "s=a%2Fb", "s=a+b#c?d", "s=é")) {
+      String path = "file:" + basePath + "/" + directory;
+      removed.add(InternalDataFile.builder().physicalPath(path + "/removed.parquet").build());
+      retained.add(InternalDataFile.builder().physicalPath(path + "/retained.parquet").build());
+    }
+    Set<InternalDataFile> all = new HashSet<>(removed);
+    all.addAll(retained);
+
+    for (String commit : Arrays.asList("0", "1")) {
+      TableFormatSync.getInstance()
+          .syncSnapshot(
+              Collections.singletonList(conversionTarget),
+              buildSnapshot(table, commit, all.toArray(new InternalDataFile[0])));
+      validateDeltaTable(basePath, all);
+    }
+
+    conversionTarget.beginSync(table);
+    conversionTarget.syncSchema(table.getReadSchema());
+    conversionTarget.syncMetadata(
+        TableSyncMetadata.of(LAST_COMMIT_TIME, Collections.emptyList(), "TEST", "2"));
+    conversionTarget.syncFilesForDiff(InternalFilesDiff.builder().filesRemoved(removed).build());
+    conversionTarget.completeSync();
+    validateDeltaTable(basePath, retained);
+  }
+
+  private void useBasePath(String name) throws IOException {
+    tableName = name;
+    basePath = tempDir.resolve(name);
+    Files.createDirectories(basePath);
+    conversionTarget =
+        new DeltaKernelConversionTarget(
+            TargetTable.builder()
+                .name(tableName)
+                .basePath(basePath.toString())
+                .metadataRetention(Duration.of(1, ChronoUnit.HOURS))
+                .formatName(TableFormat.DELTA)
+                .build(),
+            engine);
+  }
+
   private void validateDeltaTable(Path basePath, Set<InternalDataFile> expectedFiles)
       throws IOException {
     Table table = Table.forPath(engine, basePath.toString());
@@ -596,7 +632,9 @@ public class TestDeltaKernelSync {
                 new AddFile(scanFileRow.getStruct(scanFileRow.getSchema().indexOf("add")));
 
             String fullPath =
-                new org.apache.hadoop.fs.Path(basePath.resolve(addFile.getPath()).toUri())
+                new org.apache.hadoop.fs.Path(
+                        "file:" + basePath,
+                        new org.apache.hadoop.fs.Path(URI.create(addFile.getPath())))
                     .toString();
             InternalDataFile expected = pathToFile.get(fullPath);
             assertNotNull(expected, "Unexpected file in Delta table: " + fullPath);
