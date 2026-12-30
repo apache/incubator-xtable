@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -130,18 +131,7 @@ public class TestDeltaSync {
 
   @BeforeEach
   public void setup() throws IOException {
-    tableName = "test-" + UUID.randomUUID();
-    basePath = tempDir.resolve(tableName);
-    Files.createDirectories(basePath);
-    conversionTarget =
-        new DeltaConversionTarget(
-            TargetTable.builder()
-                .name(tableName)
-                .basePath(basePath.toString())
-                .metadataRetention(Duration.of(1, ChronoUnit.HOURS))
-                .formatName(TableFormat.DELTA)
-                .build(),
-            sparkSession);
+    useBasePath("test-" + UUID.randomUUID());
   }
 
   @Test
@@ -527,6 +517,54 @@ public class TestDeltaSync {
     validateDeltaTableUsingSpark(basePath, new HashSet<>(Arrays.asList(dataFile2, dataFile3)));
   }
 
+  @Test
+  public void testPathsWithSpecialCharacters() throws Exception {
+    useBasePath("table with space-" + UUID.randomUUID());
+    InternalTable table =
+        getInternalTable(tableName, basePath, getInternalSchema(), null, LAST_COMMIT_TIME);
+    Set<InternalDataFile> removed = new HashSet<>();
+    Set<InternalDataFile> retained = new HashSet<>();
+    for (String directory :
+        Arrays.asList("s=level 1", "s=10%3A00", "s=10:00", "s=a%2Fb", "s=a+b#c?d", "s=é")) {
+      String path = "file:" + basePath + "/" + directory;
+      removed.add(InternalDataFile.builder().physicalPath(path + "/removed.parquet").build());
+      retained.add(InternalDataFile.builder().physicalPath(path + "/retained.parquet").build());
+    }
+    Set<InternalDataFile> all = new HashSet<>(removed);
+    all.addAll(retained);
+
+    for (String commit : Arrays.asList("0", "1")) {
+      TableFormatSync.getInstance()
+          .syncSnapshot(
+              Collections.singletonList(conversionTarget),
+              buildSnapshot(table, commit, all.toArray(new InternalDataFile[0])));
+      validateDeltaTable(basePath, all, null);
+    }
+
+    conversionTarget.beginSync(table);
+    conversionTarget.syncSchema(table.getReadSchema());
+    conversionTarget.syncMetadata(
+        TableSyncMetadata.of(LAST_COMMIT_TIME, Collections.emptyList(), "TEST", "2"));
+    conversionTarget.syncFilesForDiff(InternalFilesDiff.builder().filesRemoved(removed).build());
+    conversionTarget.completeSync();
+    validateDeltaTable(basePath, retained, null);
+  }
+
+  private void useBasePath(String name) throws IOException {
+    tableName = name;
+    basePath = tempDir.resolve(name);
+    Files.createDirectories(basePath);
+    conversionTarget =
+        new DeltaConversionTarget(
+            TargetTable.builder()
+                .name(tableName)
+                .basePath(basePath.toString())
+                .metadataRetention(Duration.of(1, ChronoUnit.HOURS))
+                .formatName(TableFormat.DELTA)
+                .build(),
+            sparkSession);
+  }
+
   private static Stream<Arguments> timestampPartitionTestingArgs() {
     return Stream.of(
         Arguments.of(PartitionTransformType.YEAR),
@@ -557,7 +595,10 @@ public class TestDeltaSync {
       for (CloseableIterator<AddFile> it = fileItr; it.hasNext(); ) {
         AddFile addFile = it.next();
         String fullPath =
-            new org.apache.hadoop.fs.Path(basePath.resolve(addFile.getPath()).toUri()).toString();
+            new org.apache.hadoop.fs.Path(
+                    "file:" + basePath,
+                    new org.apache.hadoop.fs.Path(URI.create(addFile.getPath())))
+                .toString();
         InternalDataFile expected = pathToFile.get(fullPath);
         assertNotNull(expected);
         assertEquals(addFile.getSize(), expected.getFileSizeBytes());

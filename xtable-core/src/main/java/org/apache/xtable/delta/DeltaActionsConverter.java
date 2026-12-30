@@ -141,7 +141,7 @@ public class DeltaActionsConverter {
   }
 
   private static String tableBasePath(Snapshot snapshot) {
-    return snapshot.deltaLog().dataPath().toUri().toString();
+    return snapshot.deltaLog().dataPath().toString();
   }
 
   /**

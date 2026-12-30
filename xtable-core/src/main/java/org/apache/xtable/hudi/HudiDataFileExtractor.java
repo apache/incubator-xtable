@@ -20,7 +20,6 @@ package org.apache.xtable.hudi;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -71,7 +70,6 @@ import org.apache.xtable.collectors.CustomCollectors;
 import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.exception.ReadException;
 import org.apache.xtable.model.InternalTable;
-import org.apache.xtable.model.exception.ParseException;
 import org.apache.xtable.model.schema.InternalPartitionField;
 import org.apache.xtable.model.stat.PartitionValue;
 import org.apache.xtable.model.storage.FileFormat;
@@ -538,7 +536,7 @@ public class HudiDataFileExtractor implements AutoCloseable {
     }
   }
 
-  private List<InternalDataFile> getRemovedFiles(
+  List<InternalDataFile> getRemovedFiles(
       String partitionPath,
       List<String> deletedPaths,
       List<InternalPartitionField> partitioningFields) {
@@ -549,19 +547,9 @@ public class HudiDataFileExtractor implements AutoCloseable {
     // form; the qualified base path always has a scheme to supply.
     URI basePathUri = qualifiedBasePath().toUri();
     return deletedPaths.stream()
-        .map(
-            path -> {
-              try {
-                if (path.startsWith(basePathUri.getScheme())) {
-                  return path;
-                }
-                return new URI(basePathUri.getScheme(), path, null).toString();
-              } catch (URISyntaxException e) {
-                throw new ParseException("Unable to parse path " + path, e);
-              }
-            })
-        .filter(uri -> !FSUtils.isLogFile(new Path(uri).getName()))
-        .map(HoodieBaseFile::new)
+        .map(path -> new StoragePath(path).makeQualified(basePathUri))
+        .filter(path -> !FSUtils.isLogFile(path))
+        .map(path -> new HoodieBaseFile(path.toString()))
         .map(baseFile -> buildFileWithoutStats(partitionValues, baseFile))
         .collect(CustomCollectors.toList(deletedPaths.size()));
   }
