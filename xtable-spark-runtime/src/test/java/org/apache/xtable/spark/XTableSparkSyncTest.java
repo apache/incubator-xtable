@@ -18,6 +18,7 @@
  
 package org.apache.xtable.spark;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -37,13 +38,19 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import org.apache.xtable.conversion.ConversionConfig;
+import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionTargetConfig;
+import org.apache.xtable.hudi.HudiSourceConfig;
 import org.apache.xtable.model.sync.ErrorDetails;
+import org.apache.xtable.model.sync.SyncMode;
 import org.apache.xtable.model.sync.SyncResult;
 import org.apache.xtable.model.sync.SyncStatusCode;
+import org.apache.xtable.parquet.ParquetSourceConfig;
 
 class XTableSparkSyncTest {
 
@@ -231,16 +238,66 @@ class XTableSparkSyncTest {
         config.datasets.get(0).targetProperties);
   }
 
+  @ParameterizedTest
+  @NullAndEmptySource
+  void incrementalSyncDefaultsMissingOrEmptySourceOptions(String option) {
+    TableSyncSpec spec =
+        TableSyncSpec.builder()
+            .key("orders")
+            .basePath("/warehouse/orders")
+            .dataPath(option)
+            .partitionSpec(option)
+            .namespace(new String[] {"org", "sales"})
+            .sourceFormat("PARQUET")
+            .targets(Collections.singletonList("HUDI"))
+            .build();
+
+    ConversionConfig config = XTableSyncService.buildConversionConfig(spec);
+    SourceTable source = config.getSourceTable();
+
+    assertEquals(SyncMode.INCREMENTAL, config.getSyncMode());
+    assertEquals("file:///warehouse/orders", source.getDataPath());
+    assertEquals(source.getDataPath(), config.getTargetTables().get(0).getBasePath());
+    assertArrayEquals(new String[] {"org", "sales"}, source.getNamespace());
+    assertTrue(source.getAdditionalProperties().isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "HUDI," + HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG,
+    "PARQUET," + ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG
+  })
+  void incrementalSyncKeepsPartitionSpecOnSourceOnly(String sourceFormat, String key) {
+    TableSyncSpec spec =
+        TableSyncSpec.builder()
+            .key("orders")
+            .basePath("/warehouse/orders")
+            .sourceFormat(sourceFormat)
+            .partitionSpec("region:VALUE")
+            .targets(Collections.singletonList("ICEBERG"))
+            .build();
+
+    ConversionConfig config = XTableSyncService.buildConversionConfig(spec);
+
+    assertEquals(
+        Collections.singletonMap(key, "region:VALUE"),
+        config.getSourceTable().getAdditionalProperties());
+    assertTrue(config.getTargetTables().get(0).getAdditionalProperties().isEmpty());
+  }
+
   @Test
   void targetTablesGetThePropertiesOfTheirFormat() {
     Map<String, Map<String, String>> targetProperties = new HashMap<>();
     targetProperties.put(
         "HUDI",
         Collections.singletonMap("xtable.hudi.target.secondary.index.column", "c_email_address"));
+    targetProperties.put(
+        "DELTA", Collections.singletonMap(DeltaConversionTargetConfig.USE_KERNEL, "false"));
     TableSyncSpec spec =
         TableSyncSpec.builder()
             .key("customer")
             .basePath("/warehouse/customer")
+            .dataPath("/warehouse/customer/data")
             .sourceFormat("ICEBERG")
             .targets(Arrays.asList("HUDI", "DELTA"))
             .targetProperties(targetProperties)
@@ -248,7 +305,7 @@ class XTableSparkSyncTest {
             .build();
 
     List<TargetTable> targetTables =
-        XTableSyncService.targetTables(spec, "/warehouse/customer/data");
+        XTableSyncService.buildConversionConfig(spec).getTargetTables();
 
     TargetTable hudi = targetTables.get(0);
     assertEquals("file:///warehouse/customer/data", hudi.getBasePath());
@@ -262,6 +319,38 @@ class XTableSparkSyncTest {
     assertEquals(
         "true",
         delta.getAdditionalProperties().getProperty(DeltaConversionTargetConfig.USE_KERNEL));
+    assertEquals(
+        "false", targetProperties.get("DELTA").get(DeltaConversionTargetConfig.USE_KERNEL));
+  }
+
+  @Test
+  void targetTablesMatchHudiPathIgnoringCaseButKeepExactPropertyKeys() {
+    Map<String, Map<String, String>> targetProperties = new HashMap<>();
+    targetProperties.put("hudi", Collections.singletonMap("index", "email"));
+    targetProperties.put(
+        "DELTA", Collections.singletonMap(DeltaConversionTargetConfig.USE_KERNEL, "true"));
+    TableSyncSpec spec =
+        TableSyncSpec.builder()
+            .key("customer")
+            .basePath("s3://warehouse/customer")
+            .dataPath("s3://warehouse/customer/data")
+            .sourceFormat("ICEBERG")
+            .targets(Arrays.asList("hudi", "DELTA"))
+            .targetProperties(targetProperties)
+            .build();
+
+    List<TargetTable> targets = XTableSyncService.buildConversionConfig(spec).getTargetTables();
+
+    TargetTable hudi = targets.get(0);
+    assertEquals("hudi", hudi.getFormatName());
+    assertEquals("s3://warehouse/customer/data", hudi.getBasePath());
+    assertEquals(Collections.singletonMap("index", "email"), hudi.getAdditionalProperties());
+    assertEquals(
+        "true",
+        targets
+            .get(1)
+            .getAdditionalProperties()
+            .getProperty(DeltaConversionTargetConfig.USE_KERNEL));
   }
 
   @Test

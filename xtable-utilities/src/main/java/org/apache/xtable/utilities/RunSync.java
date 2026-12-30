@@ -23,14 +23,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 import lombok.Builder;
 import lombok.Data;
@@ -57,13 +54,9 @@ import org.apache.xtable.conversion.CatalogConfig;
 import org.apache.xtable.conversion.ConversionConfig;
 import org.apache.xtable.conversion.ConversionController;
 import org.apache.xtable.conversion.ConversionSourceProvider;
-import org.apache.xtable.conversion.SourceTable;
-import org.apache.xtable.conversion.TargetTable;
-import org.apache.xtable.hudi.HudiSourceConfig;
+import org.apache.xtable.conversion.ConversionUtils;
 import org.apache.xtable.iceberg.IcebergCatalogConfig;
 import org.apache.xtable.model.storage.TableFormat;
-import org.apache.xtable.model.sync.SyncMode;
-import org.apache.xtable.parquet.ParquetSourceConfig;
 import org.apache.xtable.reflection.ReflectionUtils;
 
 /**
@@ -119,78 +112,24 @@ public class RunSync {
               "The interval in seconds to schedule the loop. Requires --continuousMode to be set. Defaults to 5 seconds.")
           .addOption(HELP_OPTION, "help", false, "Displays help information to run this utility");
 
-  static SourceTable sourceTableBuilder(
-      @NonNull DatasetConfig.Table table,
-      CatalogConfig catalogConfig,
-      @NonNull DatasetConfig datasetConfig,
-      Properties sourceProperties) {
-    SourceTable sourceTable =
-        SourceTable.builder()
-            .name(table.getTableName())
-            .basePath(table.getTableBasePath())
-            .namespace(table.getNamespace() == null ? null : table.getNamespace().split("\\."))
-            .dataPath(table.getTableDataPath())
-            .catalogConfig(catalogConfig)
-            .additionalProperties(sourceProperties)
-            .formatName(datasetConfig.sourceFormat)
-            .build();
-    return sourceTable;
-  }
-
-  static List<TargetTable> targetTableBuilder(
-      @NonNull DatasetConfig.Table table,
-      CatalogConfig catalogConfig,
-      @NonNull List<String> tableFormatList) {
-    List<TargetTable> targetTables =
-        tableFormatList.stream()
-            .map(
-                tableFormat ->
-                    TargetTable.builder()
-                        .name(table.getTableName())
-                        .basePath(getTargetBasePath(table, tableFormat))
-                        .namespace(
-                            table.getNamespace() == null ? null : table.getNamespace().split("\\."))
-                        .catalogConfig(catalogConfig)
-                        .formatName(tableFormat)
-                        .additionalProperties(getTargetProperties(table, tableFormat))
-                        .build())
-            .collect(Collectors.toList());
-    return targetTables;
-  }
-
-  /**
-   * Hudi resolves partitions relative to its base path, so a Hudi target sits at the data path of
-   * the source, for example the {@code data} directory of an Iceberg table. Other targets sit at
-   * the table root.
-   */
-  private static String getTargetBasePath(DatasetConfig.Table table, String tableFormat) {
-    String tableDataPath = table.getTableDataPath();
-    return TableFormat.HUDI.equals(tableFormat) && tableDataPath != null && !tableDataPath.isEmpty()
-        ? tableDataPath
-        : table.getTableBasePath();
-  }
-
-  private static Properties getTargetProperties(DatasetConfig.Table table, String tableFormat) {
-    Properties targetProperties = new Properties();
-    if (table.getTargetProperties() != null) {
-      targetProperties.putAll(
-          table.getTargetProperties().getOrDefault(tableFormat, Collections.emptyMap()));
-    }
-    return targetProperties;
-  }
-
-  /** Puts the partition spec under the config key that the given source format reads. */
   @VisibleForTesting
-  static Properties sourceProperties(String sourceFormat, String partitionSpec) {
-    Properties sourceProperties = new Properties();
-    if (partitionSpec != null) {
-      String key =
-          TableFormat.PARQUET.equals(sourceFormat)
-              ? ParquetSourceConfig.PARTITION_FIELD_SPEC_CONFIG
-              : HudiSourceConfig.PARTITION_FIELD_SPEC_CONFIG;
-      sourceProperties.put(key, partitionSpec);
-    }
-    return sourceProperties;
+  static ConversionConfig buildConversionConfig(
+      @NonNull DatasetConfig.Table table,
+      CatalogConfig catalogConfig,
+      String sourceFormat,
+      @NonNull List<String> targetFormats) {
+    return ConversionUtils.incrementalSync()
+        .tableName(table.getTableName())
+        .basePath(table.getTableBasePath())
+        .dataPath(table.getTableDataPath())
+        .namespace(table.getNamespace() == null ? null : table.getNamespace().split("\\."))
+        .catalogConfig(catalogConfig)
+        .sourceFormat(sourceFormat)
+        .partitionSpec(table.getPartitionSpec())
+        .targetFormats(targetFormats)
+        .targetProperties(table.getTargetProperties())
+        .formatMatches(String::equals)
+        .build();
   }
 
   static void syncTableMetdata(
@@ -205,18 +144,9 @@ public class RunSync {
           "Running sync for basePath {} for following table formats {}",
           table.getTableBasePath(),
           tableFormatList);
-      Properties sourceProperties =
-          sourceProperties(datasetConfig.getSourceFormat(), table.getPartitionSpec());
-
-      SourceTable sourceTable =
-          sourceTableBuilder(table, catalogConfig, datasetConfig, sourceProperties);
-      List<TargetTable> targetTables = targetTableBuilder(table, catalogConfig, tableFormatList);
       ConversionConfig conversionConfig =
-          ConversionConfig.builder()
-              .sourceTable(sourceTable)
-              .targetTables(targetTables)
-              .syncMode(SyncMode.INCREMENTAL)
-              .build();
+          buildConversionConfig(
+              table, catalogConfig, datasetConfig.getSourceFormat(), tableFormatList);
       try {
         conversionController.sync(conversionConfig, conversionSourceProvider);
       } catch (Exception e) {
