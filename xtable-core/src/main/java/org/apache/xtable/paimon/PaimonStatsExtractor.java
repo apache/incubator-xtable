@@ -214,7 +214,7 @@ public class PaimonStatsExtractor {
       columnStats.add(
           ColumnStat.builder()
               .field(field)
-              .range(min != null && max != null ? Range.vector(min, max) : null)
+              .range(Range.vector(min, max))
               .numNulls(nullCount)
               .numValues(rowCount)
               .build());

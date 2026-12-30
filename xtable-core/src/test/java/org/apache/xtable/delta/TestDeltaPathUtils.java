@@ -60,8 +60,20 @@ class TestDeltaPathUtils {
             "s3://other-bucket/x/part-0.parquet",
             "s3://other-bucket/x/part-0.parquet"),
         Arguments.of(
-            "s3a://bucket/tab", "file:///local/t/part-0.parquet", "file:///local/t/part-0.parquet"),
-        Arguments.of("/tmp/tab", "/tmp/other/part-0.parquet", "/tmp/other/part-0.parquet"));
+            "s3a://bucket/tab", "file:///local/t/part-0.parquet", "file:/local/t/part-0.parquet"),
+        Arguments.of("/tmp/tab", "/tmp/other/part-0.parquet", "/tmp/other/part-0.parquet"),
+        Arguments.of(
+            "s3a://bucket/tab",
+            "level=a%20b%25252/part-0.parquet",
+            "s3a://bucket/tab/level=a b%252/part-0.parquet"),
+        Arguments.of(
+            "s3a://bucket/tab",
+            "ts=10%3A00/a+b&c.parquet",
+            "s3a://bucket/tab/ts=10:00/a+b&c.parquet"),
+        Arguments.of(
+            "s3a://bucket/tab",
+            "s3://bucket/tab/level=level%201/part-0.parquet",
+            "s3://bucket/tab/level=level 1/part-0.parquet"));
   }
 
   @ParameterizedTest
@@ -93,7 +105,21 @@ class TestDeltaPathUtils {
         Arguments.of(
             "s3a://bucket/tab",
             "s3a://bucket/tab2/part-0.parquet",
-            "s3a://bucket/tab2/part-0.parquet"));
+            "s3a://bucket/tab2/part-0.parquet"),
+        Arguments.of(
+            "s3a://bucket/tab",
+            "s3a://bucket/tab/level=a b%252/part-0.parquet",
+            "level=a%20b%25252/part-0.parquet"),
+        Arguments.of(
+            "file:///tmp/tab",
+            "file:/tmp/other/level=level 1/part-0.parquet",
+            "file:/tmp/other/level=level%201/part-0.parquet"),
+        Arguments.of(
+            "s3a://bucket/tab",
+            "s3a://bucket/tab/ts=2024-01-01 10:00:00/part-0.parquet",
+            "ts=2024-01-01%2010%3A00%3A00/part-0.parquet"),
+        Arguments.of(
+            "s3a://bucket/tab", "s3a://bucket/tab//data/part-0.parquet", "data/part-0.parquet"));
   }
 
   @ParameterizedTest

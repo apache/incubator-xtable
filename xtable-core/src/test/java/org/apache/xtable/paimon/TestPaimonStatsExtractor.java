@@ -225,7 +225,7 @@ public class TestPaimonStatsExtractor {
     Range nanosRange = getColumnStat(stats, "ts_nanos").getRange();
     // TODO: Paimon does not fully support stats at nanos precision - this is null for parquet
     // format in 1.3.1
-    assertNull(nanosRange);
+    assertEquals(Range.vector(null, null), nanosRange);
   }
 
   @Test
@@ -441,8 +441,46 @@ public class TestPaimonStatsExtractor {
     assertEquals(Range.vector(1, 2), idStat.getRange());
     assertEquals(0, idStat.getNumNulls());
     ColumnStat aStat = getColumnStat(stats, "a");
-    assertNull(aStat.getRange());
+    assertEquals(Range.vector(null, null), aStat.getRange());
     assertNull(aStat.getNumNulls());
+  }
+
+  @Test
+  void testAllNullColumnStats() {
+    Schema schema =
+        Schema.newBuilder()
+            .primaryKey("id")
+            .column("id", DataTypes.INT())
+            .column("s", DataTypes.STRING())
+            .column("n", DataTypes.INT())
+            .option("bucket", "1")
+            .option("bucket-key", "id")
+            .option("full-compaction.delta-commits", "1")
+            .build();
+
+    FileStoreTable table =
+        ((TestPaimonTable)
+                TestPaimonTable.createTable(
+                    "all_null", null, tempDir, new Configuration(), false, schema))
+            .getPaimonTable();
+
+    TestPaimonTable.writeRows(
+        table, Arrays.asList(GenericRow.of(1, null, null), GenericRow.of(2, null, null)));
+
+    InternalSchema internalSchema = schemaExtractor.toInternalSchema(table.schema());
+    List<ColumnStat> stats =
+        extractor
+            .toInternalDataFiles(table, table.snapshotManager().latestSnapshot(), internalSchema)
+            .get(0)
+            .getColumnStats();
+
+    // every value of s and n is null in the file, so Paimon stores no min or max for them
+    for (String column : Arrays.asList("s", "n")) {
+      ColumnStat stat = getColumnStat(stats, column);
+      assertEquals(Range.vector(null, null), stat.getRange());
+      assertEquals(2, stat.getNumNulls());
+      assertEquals(2, stat.getNumValues());
+    }
   }
 
   @Test

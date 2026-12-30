@@ -44,16 +44,18 @@ public class DeltaPathUtils {
    * non-existent location and silently drop records from the converted table.
    *
    * @param tableBasePath the table base path
-   * @param dataFilePath the path recorded in the Delta log (relative or absolute)
-   * @return the full absolute path to the file
+   * @param dataFilePath the path recorded in the Delta log (relative or absolute), URI-encoded as
+   *     the Delta protocol stores it
+   * @return the full absolute path to the file, decoded
    */
   public static String getFullPathToFile(String tableBasePath, String dataFilePath) {
-    if (isAbsolutePath(dataFilePath)) {
-      return dataFilePath;
+    URI uri = URI.create(dataFilePath);
+    if (uri.isAbsolute() || dataFilePath.startsWith(Path.SEPARATOR)) {
+      return new Path(uri).toString();
     }
     return tableBasePath.endsWith(Path.SEPARATOR)
-        ? tableBasePath + dataFilePath
-        : tableBasePath + Path.SEPARATOR + dataFilePath;
+        ? tableBasePath + uri.getPath()
+        : tableBasePath + Path.SEPARATOR + uri.getPath();
   }
 
   /**
@@ -66,12 +68,17 @@ public class DeltaPathUtils {
    *
    * @param tableBasePath the table base path
    * @param dataFilePath the path to the data file, relative or absolute
-   * @return the path to record in the Delta log
+   * @return the path to record in the Delta log, URI-encoded as the Delta protocol expects
    */
   public static String getPathForDeltaLog(String tableBasePath, String dataFilePath) {
-    return isUnderBasePath(tableBasePath, dataFilePath)
-        ? PathUtils.getRelativePath(dataFilePath, tableBasePath)
-        : dataFilePath;
+    URI base = new Path(tableBasePath).toUri();
+    URI file = new Path(dataFilePath).toUri();
+    if (file.isAbsolute() && !isUnderBasePath(base, file)) {
+      return file.toString();
+    }
+    // encode ':' so that a relative path can't be read as one with a scheme
+    return PathUtils.getRelativePath(
+        file.getRawPath().replace(":", "%3A"), base.getRawPath().replace(":", "%3A"));
   }
 
   /**
@@ -91,18 +98,9 @@ public class DeltaPathUtils {
     return uri.getAuthority() == null ? uri.getPath() : "//" + uri.getAuthority() + uri.getPath();
   }
 
-  private static boolean isUnderBasePath(String tableBasePath, String dataFilePath) {
-    if (!dataFilePath.contains(":")) {
-      return true;
-    }
-    URI file = new Path(dataFilePath).toUri();
+  private static boolean isUnderBasePath(URI base, URI file) {
     // compare without the scheme to handle differences like s3 vs s3a
-    URI base = new Path(tableBasePath).toUri();
     return Objects.equals(base.getAuthority(), file.getAuthority())
         && file.getPath().startsWith(base.getPath() + Path.SEPARATOR);
-  }
-
-  private static boolean isAbsolutePath(String dataFilePath) {
-    return dataFilePath.startsWith(Path.SEPARATOR) || dataFilePath.contains(":");
   }
 }
