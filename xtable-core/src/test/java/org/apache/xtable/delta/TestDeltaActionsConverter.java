@@ -52,6 +52,8 @@ import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.model.schema.InternalPartitionField;
 import org.apache.xtable.model.stat.PartitionValue;
 import org.apache.xtable.model.stat.Range;
+import org.apache.xtable.model.storage.FileFormat;
+import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.InternalDeletionVector;
 
 class TestDeltaActionsConverter {
@@ -144,6 +146,32 @@ class TestDeltaActionsConverter {
     assertNull(
         actionsConverter.extractDeletionVector(
             removeFile(null), deltaLog, partitionFields, mockPartitionExtractor()));
+  }
+
+  @Test
+  void dataFilePathMatchesDataFileInTablePathWithSpace() {
+    Path tablePath = new Path("file:/warehouse/my table");
+    DeltaLog deltaLog = mockDeltaLog();
+    when(deltaLog.dataPath()).thenReturn(tablePath);
+    AddFile addFile =
+        addFile(
+            "city=New%20York/data_file",
+            DeletionVectorDescriptor.onDiskWithRelativePath(
+                UUID.randomUUID(), "", size, cardinality, Option.apply(offset), Option.empty()));
+
+    InternalDataFile dataFile =
+        DeltaActionsConverter.getInstance()
+            .convertAddActionToInternalDataFile(
+                addFile,
+                tablePath.toString(),
+                FileFormat.APACHE_PARQUET,
+                partitionFields,
+                Collections.emptyList(),
+                false,
+                mockPartitionExtractor(),
+                DeltaStatsExtractor.getInstance());
+    assertEquals("file:/warehouse/my table/city=New York/data_file", dataFile.getPhysicalPath());
+    assertEquals(dataFile.getPhysicalPath(), extract(addFile, deltaLog).getDataFilePath());
   }
 
   @Test

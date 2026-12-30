@@ -204,8 +204,7 @@ public class DeltaActionsConverter {
     }
 
     Path tablePath = deltaLog.dataPath();
-    String dataFilePath =
-        DeltaPathUtils.getFullPathToFile(tablePath.toUri().toString(), dataFilePathInLog);
+    String dataFilePath = DeltaPathUtils.getFullPathToFile(tablePath.toString(), dataFilePathInLog);
     // checks the storage type before anything else reads the descriptor
     Supplier<PrimitiveIterator.OfLong> ordinalsSupplier =
         DeltaDeletionVectorReader.ordinalsSupplier(
