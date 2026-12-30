@@ -830,30 +830,28 @@ public class TestIcebergSync {
       Schema expectedSchema)
       throws IOException {
     Path warehouseLocation = Paths.get(table.getBasePath()).getParent();
-    try (HadoopCatalog catalog = new HadoopCatalog(CONFIGURATION, warehouseLocation.toString())) {
-      TableIdentifier tableId = TableIdentifier.of(Namespace.empty(), tableName);
-      assertTrue(catalog.tableExists(tableId));
-      Table icebergTable = catalog.loadTable(tableId);
-      assertTrue(expectedSchema.sameSchema(icebergTable.schema()));
-      TableScan scan = icebergTable.newScan();
-      if (filterExpression != null) {
-        scan = scan.filter(filterExpression);
-      }
-      try (CloseableIterable<CombinedScanTask> tasks = scan.planTasks()) {
-        assertEquals(1, Iterables.size(tasks), "1 combined scan task should be generated");
-        for (CombinedScanTask combinedScanTask : tasks) {
-          assertEquals(expectedFiles.size(), combinedScanTask.files().size());
-          Map<String, InternalDataFile> pathToFile =
-              expectedFiles.stream()
-                  .collect(
-                      Collectors.toMap(InternalDataFile::getPhysicalPath, Function.identity()));
-          for (FileScanTask fileScanTask : combinedScanTask.files()) {
-            // check that path and other stats match
-            InternalDataFile expected = pathToFile.get(fileScanTask.file().path());
-            assertNotNull(expected);
-            assertEquals(expected.getFileSizeBytes(), fileScanTask.file().fileSizeInBytes());
-            assertEquals(expected.getRecordCount(), fileScanTask.file().recordCount());
-          }
+    HadoopCatalog catalog = openCatalog(warehouseLocation);
+    TableIdentifier tableId = TableIdentifier.of(Namespace.empty(), tableName);
+    assertTrue(catalog.tableExists(tableId));
+    Table icebergTable = catalog.loadTable(tableId);
+    assertTrue(expectedSchema.sameSchema(icebergTable.schema()));
+    TableScan scan = icebergTable.newScan();
+    if (filterExpression != null) {
+      scan = scan.filter(filterExpression);
+    }
+    try (CloseableIterable<CombinedScanTask> tasks = scan.planTasks()) {
+      assertEquals(1, Iterables.size(tasks), "1 combined scan task should be generated");
+      for (CombinedScanTask combinedScanTask : tasks) {
+        assertEquals(expectedFiles.size(), combinedScanTask.files().size());
+        Map<String, InternalDataFile> pathToFile =
+            expectedFiles.stream()
+                .collect(Collectors.toMap(InternalDataFile::getPhysicalPath, Function.identity()));
+        for (FileScanTask fileScanTask : combinedScanTask.files()) {
+          // check that path and other stats match
+          InternalDataFile expected = pathToFile.get(fileScanTask.file().path());
+          assertNotNull(expected);
+          assertEquals(expected.getFileSizeBytes(), fileScanTask.file().fileSizeInBytes());
+          assertEquals(expected.getRecordCount(), fileScanTask.file().recordCount());
         }
       }
     }
@@ -862,11 +860,18 @@ public class TestIcebergSync {
   @SneakyThrows
   private Table getTable(Path basePath) {
     Path warehouseLocation = basePath.getParent();
-    try (HadoopCatalog catalog = new HadoopCatalog(CONFIGURATION, warehouseLocation.toString())) {
-      TableIdentifier tableId = TableIdentifier.of(Namespace.empty(), tableName);
-      assertTrue(catalog.tableExists(tableId));
-      return catalog.loadTable(tableId);
-    }
+    HadoopCatalog catalog = openCatalog(warehouseLocation);
+    TableIdentifier tableId = TableIdentifier.of(Namespace.empty(), tableName);
+    assertTrue(catalog.tableExists(tableId));
+    return catalog.loadTable(tableId);
+  }
+
+  /**
+   * Opens a catalog that the caller must not close. Closing it shuts down a lock scheduler that
+   * Iceberg shares across the whole JVM, which fails commits in tests that run in parallel.
+   */
+  private static HadoopCatalog openCatalog(Path warehouseLocation) {
+    return new HadoopCatalog(CONFIGURATION, warehouseLocation.toString());
   }
 
   private void mockColStatsForFile(InternalDataFile dataFile, int times) {

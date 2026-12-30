@@ -84,7 +84,6 @@ public class TestIcebergTable implements GenericTable<Record, String> {
   private final TestIcebergDataHelper icebergDataHelper;
   private final Table icebergTable;
   private final Configuration hadoopConf;
-  private final HadoopCatalog hadoopCatalog;
 
   public static TestIcebergTable forStandardSchemaAndPartitioning(
       String tableName, String partitionField, Path tempDir, Configuration hadoopConf) {
@@ -134,7 +133,7 @@ public class TestIcebergTable implements GenericTable<Record, String> {
     this.schema = icebergDataHelper.getTableSchema();
 
     PartitionSpec partitionSpec = icebergDataHelper.getPartitionSpec();
-    hadoopCatalog = new HadoopCatalog(hadoopConf, basePath);
+    HadoopCatalog hadoopCatalog = new HadoopCatalog(hadoopConf, basePath);
     // No namespace specified.
     TableIdentifier tableIdentifier = TableIdentifier.of(tableName);
     if (!hadoopCatalog.tableExists(tableIdentifier)) {
@@ -292,11 +291,12 @@ public class TestIcebergTable implements GenericTable<Record, String> {
         .collect(Collectors.groupingBy(record -> record.getField("level").toString()));
   }
 
+  /**
+   * Leaves the catalog open. Closing a {@link HadoopCatalog} shuts down a lock scheduler that
+   * Iceberg shares across the whole JVM, which fails commits in tests that run in parallel.
+   */
   @Override
-  @SneakyThrows
-  public void close() {
-    hadoopCatalog.close();
-  }
+  public void close() {}
 
   @Override
   public void reload() {
