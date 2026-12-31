@@ -116,6 +116,9 @@ public class ParquetPartitionValueExtractor extends PathBasedPartitionValuesExtr
     String fieldName = field.getSourceField().getPath();
     if (remainingPath.startsWith(fieldName + "=")) {
       remainingPath = remainingPath.substring(fieldName.length() + 1);
+    } else if (ParquetPartitionSpecExtractor.isPathOnly(field)) {
+      throw new PartitionValuesExtractorException(
+          "Expected a Hive-style partition directory for " + fieldName + " in " + remainingPath);
     }
     int slashIndex = remainingPath.indexOf('/');
     String rawValue = slashIndex == -1 ? remainingPath : remainingPath.substring(0, slashIndex);
