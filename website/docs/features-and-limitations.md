@@ -58,6 +58,12 @@ See [Write Hudi tables as Iceberg tables](/docs/how-to-iceberg-table-format).
 - Be sure to enable `parquet.avro.write-old-list-structure=false` for proper compatibility with lists when syncing from Hudi to Iceberg.
 - When using Hudi as the source for an Iceberg target, you may require field IDs set in the parquet schema. To enable that, follow the instructions [here](https://github.com/apache/incubator-xtable/tree/main/xtable-hudi-support/xtable-hudi-support-extensions).
 
+### Iceberg
+- Renamed columns in an Iceberg source are not converted. Iceberg finds a column in a data file by its field id, while readers of the Delta and Hudi targets find it by name. They would return null for a renamed column in the data files written before the rename. When a column was dropped and a new one with the same name was added, they would return the dropped values. A sync fails while such a data file is part of the current snapshot. Rewrite the data files, for example with Spark's `rewrite_data_files` procedure and the option `rewrite-all` set to `true`, then run the sync again. A rename that only changes the case of a name does not fail the sync.
+- For a table that had a column renamed or added again, a snapshot sync reads the footer of every Parquet data file, and an incremental sync reads the footers of the files added since the last sync. Data files in other formats are not checked. No data files are read for other tables.
+- Targets that an earlier release synced past a rename keep the wrong values until the data files are rewritten, because incremental sync does not revisit older commits.
+- Set `xtable.iceberg.source.allow_renamed_columns` to `true` in the additional properties of the `SourceTable` to log one warning and continue with wrong values in the targets. `RunSync` does not pass source properties from the dataset config, so this override is only available through the Java API.
+
 ### Delta
 - When using Delta as the source for an Iceberg target, you may require field IDs set in the parquet schema. To enable that, follow the instructions for enabling column mapping [here](https://docs.delta.io/latest/delta-column-mapping.html).
 - When Delta is the source, Generated Columns are not synced to the target schema. For tables that are partitioned on Generated Columns, there is limited support. For example, we support date functions like transforming a timestamp to `yyyy-MM-dd` format. Please file a GitHub issue or pull-request for any cases that you think should be supported.
