@@ -28,6 +28,7 @@ import static org.apache.xtable.model.storage.TableFormat.PAIMON;
 import static org.apache.xtable.model.storage.TableFormat.PARQUET;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -71,6 +72,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -87,6 +89,7 @@ import org.apache.hudi.common.table.timeline.HoodieInstant;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.hadoop.HadoopTables;
+import org.apache.iceberg.spark.actions.SparkActions;
 
 import org.apache.spark.sql.delta.DeltaLog;
 
@@ -103,6 +106,7 @@ import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionSourceProvider;
 import org.apache.xtable.delta.DeltaConversionTargetConfig;
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.hudi.HudiConversionSourceProvider;
 import org.apache.xtable.hudi.HudiTargetConfig;
 import org.apache.xtable.hudi.HudiTestUtil;
@@ -1359,6 +1363,104 @@ public class ITConversionController {
           targetCount,
           String.format("Delta row count for %s in session time zone %s", filter, sessionTimeZone));
     }
+  }
+
+  // Delta and Hudi read columns by name, so a data file that stores a column under its old name
+  // would return null for it, and a column that was dropped and added again would return the
+  // dropped values.
+  @ParameterizedTest
+  @CsvSource({
+    "FULL, RENAME COLUMN a TO b",
+    "INCREMENTAL, RENAME COLUMN a TO b",
+    "FULL, DROP COLUMN a; ADD COLUMN a STRING",
+    "INCREMENTAL, DROP COLUMN a; ADD COLUMN a STRING"
+  })
+  public void testRenamedIcebergColumnFailsSyncUntilDataFilesAreRewritten(
+      SyncMode syncMode, String schemaChanges) {
+    String tableName = getTableName();
+    String icebergTable = "default_iceberg.xtable_it." + tableName;
+    String basePath = tempDir.resolve("xtable_it").resolve(tableName).toString();
+    String dataPath = basePath + "/data";
+    List<String> targetTableFormats = Arrays.asList(DELTA, HUDI);
+    ConversionConfig conversionConfig =
+        ConversionConfig.builder()
+            .sourceTable(
+                SourceTable.builder()
+                    .name(tableName)
+                    .formatName(ICEBERG)
+                    .basePath(basePath)
+                    .dataPath(dataPath)
+                    .additionalProperties(new Properties())
+                    .build())
+            .targetTables(
+                targetTableFormats.stream()
+                    .map(
+                        format ->
+                            TargetTable.builder()
+                                .name(tableName)
+                                .formatName(format)
+                                .basePath(dataPath)
+                                .additionalProperties(new Properties())
+                                .build())
+                    .collect(Collectors.toList()))
+            .syncMode(syncMode)
+            .build();
+    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(ICEBERG);
+
+    sparkSession.sql(
+        String.format("CREATE TABLE %s (id INT, a STRING) USING iceberg", icebergTable));
+    sparkSession.sql(String.format("INSERT INTO %s VALUES (1, 'a1'), (2, 'a2')", icebergTable));
+    conversionController.sync(conversionConfig, conversionSourceProvider);
+
+    for (String schemaChange : schemaChanges.split(";")) {
+      sparkSession.sql(String.format("ALTER TABLE %s %s", icebergTable, schemaChange));
+    }
+    sparkSession.sql(String.format("INSERT INTO %s VALUES (3, 'a3')", icebergTable));
+    assertThrows(
+        NotSupportedException.class,
+        () -> conversionController.sync(conversionConfig, conversionSourceProvider));
+
+    SparkActions.get(sparkSession)
+        .rewriteDataFiles(new HadoopTables(jsc.hadoopConfiguration()).load(basePath))
+        .option("rewrite-all", "true")
+        .execute();
+    checkTargetsMatchIcebergSource(
+        conversionController.sync(conversionConfig, conversionSourceProvider),
+        SyncMode.FULL,
+        basePath,
+        3);
+
+    sparkSession.sql(String.format("REFRESH TABLE %s", icebergTable));
+    sparkSession.sql(String.format("INSERT INTO %s VALUES (4, 'a4')", icebergTable));
+    checkTargetsMatchIcebergSource(
+        conversionController.sync(conversionConfig, conversionSourceProvider),
+        syncMode,
+        basePath,
+        4);
+  }
+
+  private void checkTargetsMatchIcebergSource(
+      Map<String, SyncResult> results, SyncMode expectedMode, String basePath, int expectedRows) {
+    Dataset<Row> source = sparkSession.read().format("iceberg").load(basePath).orderBy("id");
+    List<Row> sourceRows = source.collectAsList();
+    assertEquals(expectedRows, sourceRows.size());
+    results.forEach(
+        (format, result) -> {
+          assertEquals(
+              SyncStatusCode.SUCCESS, result.getTableFormatSyncStatus().getStatusCode(), format);
+          assertEquals(expectedMode, result.getMode(), format);
+          assertEquals(
+              sourceRows.toString(),
+              sparkSession
+                  .read()
+                  .format(format.toLowerCase())
+                  .load(basePath + "/data")
+                  .select("id", source.columns()[1])
+                  .orderBy("id")
+                  .collectAsList()
+                  .toString(),
+              format);
+        });
   }
 
   private Map<String, String> getTimeTravelOption(String tableFormat, Instant time) {
