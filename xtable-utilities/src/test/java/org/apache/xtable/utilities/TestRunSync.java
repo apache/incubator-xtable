@@ -25,10 +25,12 @@ import static org.apache.xtable.model.storage.TableFormat.PAIMON;
 import static org.apache.xtable.model.storage.TableFormat.PARQUET;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.apache.xtable.conversion.CatalogConfig;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.hudi.HudiSourceConfig;
+import org.apache.xtable.iceberg.IcebergCatalogConfig;
 import org.apache.xtable.parquet.ParquetSourceConfig;
 import org.apache.xtable.utilities.RunSync.DatasetConfig;
 import org.apache.xtable.utilities.RunSync.TableFormatConverters;
@@ -49,10 +52,13 @@ import org.apache.xtable.utilities.RunSync.TableFormatConverters.ConversionConfi
 
 class TestRunSync {
 
+  private static String datasetConfigPath() throws URISyntaxException {
+    return Paths.get(TestRunSync.class.getResource("/my_config.yaml").toURI()).toString();
+  }
+
   @Test
-  public void testMain() {
-    String filePath = TestRunSync.class.getClassLoader().getResource("my_config.yaml").getPath();
-    String[] args = new String[] {"--datasetConfig", filePath};
+  public void testMain() throws URISyntaxException {
+    String[] args = new String[] {"--datasetConfig", datasetConfigPath()};
     Assertions.assertDoesNotThrow(
         () -> RunSync.main(args), "RunSync.main() threw an unexpected exception.");
   }
@@ -64,9 +70,8 @@ class TestRunSync {
   }
 
   @Test
-  public void testGetDatasetConfigWithValidYAML() throws IOException {
-    String filePath = TestRunSync.class.getClassLoader().getResource("my_config.yaml").getPath();
-    DatasetConfig config = RunSync.getDatasetConfig(filePath);
+  public void testGetDatasetConfigWithValidYAML() throws IOException, URISyntaxException {
+    DatasetConfig config = RunSync.getDatasetConfig(datasetConfigPath());
     // Assert
     Assertions.assertNotNull(config);
   }
@@ -90,8 +95,12 @@ class TestRunSync {
     DatasetConfig datasetConfig = RunSync.getDatasetConfig(configFile.toString());
 
     List<TargetTable> targetTables =
-        RunSync.targetTableBuilder(
-            datasetConfig.getDatasets().get(0), null, Arrays.asList(HUDI, DELTA));
+        RunSync.buildConversionConfig(
+                datasetConfig.getDatasets().get(0),
+                null,
+                datasetConfig.getSourceFormat(),
+                datasetConfig.getTargetFormats())
+            .getTargetTables();
 
     // a Hudi target sits at the data path, other targets at the table root
     Assertions.assertEquals("file:///tmp/warehouse/people/data", targetTables.get(0).getBasePath());
@@ -100,6 +109,50 @@ class TestRunSync {
     hudiProperties.setProperty("xtable.hudi.target.secondary.index.column", "email");
     Assertions.assertEquals(hudiProperties, targetTables.get(0).getAdditionalProperties());
     Assertions.assertEquals(new Properties(), targetTables.get(1).getAdditionalProperties());
+  }
+
+  @Test
+  public void testTargetTablesWithoutDataPathKeepCatalogAndNamespace() {
+    CatalogConfig catalog =
+        IcebergCatalogConfig.builder().catalogName("warehouse").catalogImpl("hadoop").build();
+    DatasetConfig.Table table =
+        DatasetConfig.Table.builder()
+            .tableName("people")
+            .tableBasePath("s3://warehouse/people")
+            .namespace("org.sales")
+            .build();
+
+    List<TargetTable> targets =
+        RunSync.buildConversionConfig(table, catalog, DELTA, Arrays.asList(HUDI, ICEBERG))
+            .getTargetTables();
+
+    for (TargetTable target : targets) {
+      Assertions.assertEquals("people", target.getName());
+      Assertions.assertEquals("s3://warehouse/people", target.getBasePath());
+      Assertions.assertArrayEquals(new String[] {"org", "sales"}, target.getNamespace());
+      Assertions.assertSame(catalog, target.getCatalogConfig());
+    }
+    targets.get(0).getNamespace()[1] = "other";
+    targets.get(0).getAdditionalProperties().setProperty("only.hudi", "true");
+    Assertions.assertEquals("sales", targets.get(1).getNamespace()[1]);
+    Assertions.assertTrue(targets.get(1).getAdditionalProperties().isEmpty());
+  }
+
+  @Test
+  public void testTargetDataPathRequiresExactHudiFormat() {
+    DatasetConfig.Table table =
+        DatasetConfig.Table.builder()
+            .tableName("people")
+            .tableBasePath("s3://warehouse/people")
+            .tableDataPath("s3://warehouse/people/data")
+            .build();
+
+    List<TargetTable> targets =
+        RunSync.buildConversionConfig(table, null, ICEBERG, Arrays.asList("hudi", HUDI))
+            .getTargetTables();
+
+    Assertions.assertEquals("s3://warehouse/people", targets.get(0).getBasePath());
+    Assertions.assertEquals("s3://warehouse/people/data", targets.get(1).getBasePath());
   }
 
   /** Tests that the default hadoop configs are loaded. */

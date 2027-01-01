@@ -237,10 +237,13 @@ class XTableSparkSyncTest {
     targetProperties.put(
         "HUDI",
         Collections.singletonMap("xtable.hudi.target.secondary.index.column", "c_email_address"));
+    targetProperties.put(
+        "DELTA", Collections.singletonMap(DeltaConversionTargetConfig.USE_KERNEL, "false"));
     TableSyncSpec spec =
         TableSyncSpec.builder()
             .key("customer")
             .basePath("/warehouse/customer")
+            .dataPath("/warehouse/customer/data")
             .sourceFormat("ICEBERG")
             .targets(Arrays.asList("HUDI", "DELTA"))
             .targetProperties(targetProperties)
@@ -248,7 +251,7 @@ class XTableSparkSyncTest {
             .build();
 
     List<TargetTable> targetTables =
-        XTableSyncService.targetTables(spec, "/warehouse/customer/data");
+        XTableSyncService.buildConversionConfig(spec).getTargetTables();
 
     TargetTable hudi = targetTables.get(0);
     assertEquals("file:///warehouse/customer/data", hudi.getBasePath());
@@ -262,6 +265,38 @@ class XTableSparkSyncTest {
     assertEquals(
         "true",
         delta.getAdditionalProperties().getProperty(DeltaConversionTargetConfig.USE_KERNEL));
+    assertEquals(
+        "false", targetProperties.get("DELTA").get(DeltaConversionTargetConfig.USE_KERNEL));
+  }
+
+  @Test
+  void targetTablesMatchHudiPathIgnoringCaseButKeepExactPropertyKeys() {
+    Map<String, Map<String, String>> targetProperties = new HashMap<>();
+    targetProperties.put("hudi", Collections.singletonMap("index", "email"));
+    targetProperties.put(
+        "DELTA", Collections.singletonMap(DeltaConversionTargetConfig.USE_KERNEL, "true"));
+    TableSyncSpec spec =
+        TableSyncSpec.builder()
+            .key("customer")
+            .basePath("s3://warehouse/customer")
+            .dataPath("s3://warehouse/customer/data")
+            .sourceFormat("ICEBERG")
+            .targets(Arrays.asList("hudi", "DELTA"))
+            .targetProperties(targetProperties)
+            .build();
+
+    List<TargetTable> targets = XTableSyncService.buildConversionConfig(spec).getTargetTables();
+
+    TargetTable hudi = targets.get(0);
+    assertEquals("hudi", hudi.getFormatName());
+    assertEquals("s3://warehouse/customer/data", hudi.getBasePath());
+    assertEquals(Collections.singletonMap("index", "email"), hudi.getAdditionalProperties());
+    assertEquals(
+        "true",
+        targets
+            .get(1)
+            .getAdditionalProperties()
+            .getProperty(DeltaConversionTargetConfig.USE_KERNEL));
   }
 
   @Test

@@ -18,12 +18,10 @@
  
 package org.apache.xtable.spark;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
-import java.util.stream.Collectors;
 
 import lombok.extern.log4j.Log4j2;
 
@@ -32,6 +30,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.xtable.conversion.ConversionConfig;
 import org.apache.xtable.conversion.ConversionController;
 import org.apache.xtable.conversion.ConversionSourceProvider;
+import org.apache.xtable.conversion.ConversionUtils;
 import org.apache.xtable.conversion.SourceTable;
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.delta.DeltaConversionSourceProvider;
@@ -57,6 +56,22 @@ public class XTableSyncService {
 
   /** Runs a single sync for the given spec, returning the per-format results. */
   public Map<String, SyncResult> sync(TableSyncSpec spec, Configuration hadoopConf) {
+    ConversionConfig conversionConfig = buildConversionConfig(spec);
+    ConversionSourceProvider<?> sourceProvider =
+        sourceProviderFor(spec.getSourceFormat(), spec.isUseDeltaKernel());
+    sourceProvider.init(hadoopConf);
+
+    log.info(
+        "Running XTable sync for table {} ({} -> {}) at {}",
+        spec.getKey(),
+        spec.getSourceFormat(),
+        spec.getTargets(),
+        spec.getBasePath());
+    return new ConversionController(hadoopConf).sync(conversionConfig, sourceProvider);
+  }
+
+  // package-private for unit testing
+  static ConversionConfig buildConversionConfig(TableSyncSpec spec) {
     Properties sourceProperties = new Properties();
     if (spec.getPartitionSpec() != null && !spec.getPartitionSpec().isEmpty()) {
       if (TableFormat.PARQUET.equals(spec.getSourceFormat())) {
@@ -80,59 +95,21 @@ public class XTableSyncService {
             .additionalProperties(sourceProperties)
             .build();
 
-    List<TargetTable> targetTables = targetTables(spec, dataPath);
-
-    ConversionConfig conversionConfig =
-        ConversionConfig.builder()
-            .sourceTable(sourceTable)
-            .targetTables(targetTables)
-            .syncMode(SyncMode.INCREMENTAL)
-            .build();
-
-    ConversionSourceProvider<?> sourceProvider =
-        sourceProviderFor(spec.getSourceFormat(), spec.isUseDeltaKernel());
-    sourceProvider.init(hadoopConf);
-
-    log.info(
-        "Running XTable sync for table {} ({} -> {}) at {}",
-        spec.getKey(),
-        spec.getSourceFormat(),
-        spec.getTargets(),
-        spec.getBasePath());
-    return new ConversionController(hadoopConf).sync(conversionConfig, sourceProvider);
-  }
-
-  /**
-   * The target tables of a spec. Each target gets the properties configured for its format, and the
-   * Delta Kernel flag, which ConversionTargetFactory reads to pick the Delta Kernel target.
-   */
-  // package-private for unit testing
-  static List<TargetTable> targetTables(TableSyncSpec spec, String dataPath) {
-    return spec.getTargets().stream()
-        .map(
-            targetFormat -> {
-              Properties targetProperties = new Properties();
-              if (spec.getTargetProperties() != null) {
-                targetProperties.putAll(
-                    spec.getTargetProperties().getOrDefault(targetFormat, Collections.emptyMap()));
-              }
-              if (spec.isUseDeltaKernel()) {
-                targetProperties.setProperty(
-                    DeltaConversionTargetConfig.USE_KERNEL, Boolean.TRUE.toString());
-              }
-              // Hudi resolves partitions relative to its base path, so a Hudi target sits
-              // at the data path. Other targets sit at the table root.
-              String targetPath =
-                  TableFormat.HUDI.equalsIgnoreCase(targetFormat) ? dataPath : spec.getBasePath();
-              return TargetTable.builder()
-                  .name(spec.getKey())
-                  .basePath(targetPath)
-                  .namespace(spec.getNamespace())
-                  .formatName(targetFormat)
-                  .additionalProperties(targetProperties)
-                  .build();
-            })
-        .collect(Collectors.toList());
+    List<TargetTable> targetTables =
+        ConversionUtils.buildTargetTables(
+            sourceTable, spec.getTargets(), spec.getTargetProperties(), String::equalsIgnoreCase);
+    if (spec.isUseDeltaKernel()) {
+      for (TargetTable target : targetTables) {
+        target
+            .getAdditionalProperties()
+            .setProperty(DeltaConversionTargetConfig.USE_KERNEL, Boolean.TRUE.toString());
+      }
+    }
+    return ConversionConfig.builder()
+        .sourceTable(sourceTable)
+        .targetTables(targetTables)
+        .syncMode(SyncMode.INCREMENTAL)
+        .build();
   }
 
   private static ConversionSourceProvider<?> sourceProviderFor(
