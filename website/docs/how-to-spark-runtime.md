@@ -109,6 +109,9 @@ new XTableSyncService()
 </TabItem>
 </Tabs>
 
+On Spark 3.5, add `.useDeltaKernel(true)` before `.build()` in either example. See
+[Spark version support](#spark-version-support) for the required Delta Kernel jars.
+
 To compile against these classes, add the same Maven coordinates to your build with `provided`
 scope.
 
@@ -224,17 +227,20 @@ Paimon and Parquet are read-only sources; XTable does not write either format as
 ## Spark version support
 
 Converting to and from Hudi and Iceberg doesn't require Spark at all, so those run on any of the
-Spark versions below. Delta is the only engine whose implementation depends on the Spark version,
-and the jar chooses the right one automatically:
+Spark versions below. Delta is the only engine whose implementation depends on the Spark version:
 
 | Spark version | Hudi and Iceberg | Delta implementation |
 | --- | :---: | --- |
-| 3.4.x | ✅ | Delta Standalone |
-| 3.5.x and newer | ✅ | [Delta Kernel](https://docs.delta.io/latest/delta-kernel.html), selected automatically |
+| 3.4.x | ✅ | `delta-core` |
+| 3.5.x and newer | ✅ | [Delta Kernel](https://docs.delta.io/latest/delta-kernel.html) |
 
-Delta Standalone doesn't run on Spark 3.5, so on 3.5 and newer a Delta source or target is routed
-through Delta Kernel with no flag needed. If you want Kernel on Spark 3.4 as well, pass
-`--usedeltakernel`, or set `.useDeltaKernel(true)` on the `TableSyncSpec`.
+The `delta-core` implementation doesn't run on Spark 3.5. On 3.5 and newer, `XTableSparkSync`
+routes a Delta source or target through Delta Kernel with no flag needed. `XTableSyncService`
+doesn't check the Spark version, so for a job that calls it with a Delta source or target on Spark
+3.5, we recommend setting `.useDeltaKernel(true)` on the `TableSyncSpec`. A Delta target can also
+select Kernel with `xtable.delta.target.use_kernel` set to `true` in its `targetProperties`, but a
+Delta source only reads the spec flag. To use Kernel on Spark 3.4 as well, pass `--usedeltakernel`
+to `XTableSparkSync`, or set `.useDeltaKernel(true)` on the `TableSyncSpec`.
 
 Delta Kernel is not part of the Delta Spark jars. When the sync uses Kernel, add
 `io.delta:delta-kernel-api:4.0.0` and `io.delta:delta-kernel-defaults:4.0.0` to the classpath, or
