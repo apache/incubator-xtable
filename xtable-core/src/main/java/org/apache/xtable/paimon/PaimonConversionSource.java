@@ -120,6 +120,10 @@ public class PaimonConversionSource implements ConversionSource<Snapshot> {
 
   @Override
   public TableChange getTableChangeForCommit(Snapshot snapshot) {
+    // isIncrementalSyncSafeFrom sends a backlog with such a commit to a snapshot sync, so this only
+    // fails for callers that skip that check.
+    dataFileExtractor.checkNoDeletionVectors(paimonTable, snapshot);
+
     InternalTable tableAtSnapshot = getTable(snapshot);
     InternalSchema internalSchema = tableAtSnapshot.getReadSchema();
 
@@ -211,7 +215,25 @@ public class PaimonConversionSource implements ConversionSource<Snapshot> {
       return false;
     }
 
-    // Check 3: Verify a snapshot exists at or before the instant
+    // Check 3: Do the data files of a snapshot after the instant have deletion vectors?
+    // An incremental sync would fail on that snapshot for as long as it is kept, even after a
+    // compaction has applied the deletion vectors, while a snapshot sync fails only if the latest
+    // snapshot still has them.
+    for (long snapshotId = latestSnapshotId; snapshotId >= earliestSnapshotId; snapshotId--) {
+      Snapshot snapshot = snapshotManager.snapshot(snapshotId);
+      if (snapshot.timeMillis() <= timeInMillis) {
+        break;
+      }
+      if (dataFileExtractor.hasDeletionVectors(paimonTable, snapshot)) {
+        log.info(
+            "Data files of snapshot {} have deletion vectors, so the sync must start from a"
+                + " snapshot sync.",
+            snapshot.id());
+        return false;
+      }
+    }
+
+    // Check 4: Verify a snapshot exists at or before the instant
     if (earliestSnapshot.timeMillis() <= timeInMillis) {
       log.info(
           "Incremental sync is safe from instant {} for table {}", instant, paimonTable.name());

@@ -29,16 +29,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.paimon.Snapshot;
+import org.apache.paimon.data.BinaryString;
+import org.apache.paimon.data.GenericRow;
+import org.apache.paimon.schema.Schema;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.types.DataTypes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import org.apache.xtable.GenericTable;
 import org.apache.xtable.TestPaimonTable;
+import org.apache.xtable.exception.NotSupportedException;
 import org.apache.xtable.exception.ReadException;
 import org.apache.xtable.model.CommitsBacklog;
 import org.apache.xtable.model.InstantsForIncrementalSync;
@@ -46,6 +53,7 @@ import org.apache.xtable.model.InternalSnapshot;
 import org.apache.xtable.model.InternalTable;
 import org.apache.xtable.model.TableChange;
 import org.apache.xtable.model.storage.DataLayoutStrategy;
+import org.apache.xtable.model.storage.InternalDataFile;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
 
@@ -358,5 +366,89 @@ public class TestPaimonConversionSource {
     assertTrue(
         expandedTable.getReadSchema().getFields().size()
             >= originalTable.getReadSchema().getFields().size());
+  }
+
+  @Test
+  void testAppendTableWithDeletionVectorsIsNotSupported() {
+    FileStoreTable table = createTableWithDeletionVectors("append_dv", false);
+    PaimonConversionSource source = new PaimonConversionSource(table);
+
+    TestPaimonTable.writeRows(table, buildRows(0, 10));
+    Snapshot insertSnapshot = table.snapshotManager().latestSnapshot();
+    Instant insertInstant = Instant.ofEpochMilli(insertSnapshot.timeMillis());
+    assertEquals(10, countRecords(source.getCurrentSnapshot()));
+
+    // the delete changes no data file, so the targets would keep the three rows
+    TestPaimonTable.deleteRowsWithDeletionVector(table, 0, 1, 2);
+    Snapshot deleteSnapshot = table.snapshotManager().latestSnapshot();
+    assertEquals(7, TestPaimonTable.countRows(table));
+    assertThrows(NotSupportedException.class, source::getCurrentSnapshot);
+    assertThrows(NotSupportedException.class, () -> source.getTableChangeForCommit(deleteSnapshot));
+    assertFalse(source.isIncrementalSyncSafeFrom(insertInstant));
+
+    // a compaction rewrites the data file without the deleted rows
+    TestPaimonTable.compactTable(table);
+    Snapshot compactSnapshot = table.snapshotManager().latestSnapshot();
+    assertEquals(7, TestPaimonTable.countRows(table));
+    assertEquals(7, countRecords(source.getCurrentSnapshot()));
+    // the delete snapshot is still in the backlog, so the sync has to start from a snapshot sync
+    assertFalse(source.isIncrementalSyncSafeFrom(insertInstant));
+
+    // later commits are synced incrementally again
+    TestPaimonTable.writeRows(table, buildRows(10, 15));
+    Snapshot appendSnapshot = table.snapshotManager().latestSnapshot();
+    assertTrue(
+        source.isIncrementalSyncSafeFrom(Instant.ofEpochMilli(compactSnapshot.timeMillis())));
+    assertFalse(
+        source.getTableChangeForCommit(appendSnapshot).getFilesDiff().getFilesAdded().isEmpty());
+    assertEquals(12, countRecords(source.getCurrentSnapshot()));
+  }
+
+  @Test
+  void testPrimaryKeyTableWithDeletionVectorsIsStillSynced() {
+    FileStoreTable table = createTableWithDeletionVectors("pk_dv", true);
+    PaimonConversionSource source = new PaimonConversionSource(table);
+
+    TestPaimonTable.writeRows(table, buildRows(0, 10));
+    Snapshot insertSnapshot = table.snapshotManager().latestSnapshot();
+    TestPaimonTable.deleteRowsWithDeletionVector(table, 0, 1, 2);
+    Snapshot deleteSnapshot = table.snapshotManager().latestSnapshot();
+    assertEquals(7, TestPaimonTable.countRows(table));
+
+    // only the top level files of a primary key table are synced, so its targets lag until the
+    // next full compaction with or without deletion vectors
+    assertEquals(10, countRecords(source.getCurrentSnapshot()));
+    assertNotNull(source.getTableChangeForCommit(deleteSnapshot));
+    assertTrue(source.isIncrementalSyncSafeFrom(Instant.ofEpochMilli(insertSnapshot.timeMillis())));
+  }
+
+  private FileStoreTable createTableWithDeletionVectors(String tableName, boolean primaryKey) {
+    Schema.Builder builder =
+        Schema.newBuilder()
+            .column("id", DataTypes.INT())
+            .column("name", DataTypes.STRING())
+            .option("bucket", "1")
+            .option("bucket-key", "id")
+            .option("deletion-vectors.enabled", "true");
+    if (primaryKey) {
+      builder.primaryKey("id");
+    }
+    return ((TestPaimonTable)
+            TestPaimonTable.createTable(
+                tableName, null, tempDir, hadoopConf, false, builder.build()))
+        .getPaimonTable();
+  }
+
+  private static List<GenericRow> buildRows(int fromId, int toId) {
+    return IntStream.range(fromId, toId)
+        .mapToObj(id -> GenericRow.of(id, BinaryString.fromString("name_" + id)))
+        .collect(Collectors.toList());
+  }
+
+  private static long countRecords(InternalSnapshot snapshot) {
+    return snapshot.getPartitionedDataFiles().stream()
+        .flatMap(group -> group.getDataFiles().stream())
+        .mapToLong(InternalDataFile::getRecordCount)
+        .sum();
   }
 }
