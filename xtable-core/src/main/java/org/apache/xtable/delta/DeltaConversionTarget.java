@@ -26,6 +26,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -47,6 +49,7 @@ import org.apache.spark.sql.delta.Snapshot;
 import org.apache.spark.sql.delta.actions.Action;
 import org.apache.spark.sql.delta.actions.AddFile;
 import org.apache.spark.sql.delta.actions.CommitInfo;
+import org.apache.spark.sql.delta.actions.FileAction;
 import org.apache.spark.sql.delta.actions.Format;
 import org.apache.spark.sql.delta.actions.Metadata;
 import org.apache.spark.sql.delta.actions.RemoveFile;
@@ -311,6 +314,7 @@ public class DeltaConversionTarget implements ConversionTarget {
     }
 
     private void commitTransaction() {
+      validatePartitionValues();
       Metadata metadata =
           new Metadata(
               deltaLog.tableId(),
@@ -326,6 +330,45 @@ public class DeltaConversionTarget implements ConversionTarget {
           actions,
           new DeltaOperations.Update(Option.apply(Literal.fromObject("xtable-delta-sync"))),
           ScalaUtils.convertJavaMapToScala(getCommitTags()));
+    }
+
+    /**
+     * Fails the sync if it adds a partition column and files without a value for that column stay
+     * in the table. Readers would return null for the column, and filters on it would skip the
+     * files.
+     */
+    private void validatePartitionValues() {
+      Snapshot snapshot = transaction.snapshot();
+      List<String> existingColumns =
+          JavaConverters.seqAsJavaList(snapshot.metadata().partitionColumns());
+      if (existingColumns.containsAll(partitionColumns)) {
+        return;
+      }
+      Set<String> syncedFiles =
+          JavaConverters.seqAsJavaList(actions).stream()
+              .filter(FileAction.class::isInstance)
+              .map(action -> getFileIdentity(snapshot, ((FileAction) action).path()))
+              .collect(Collectors.toSet());
+      boolean hasMissingValues =
+          snapshot.allFiles().collectAsList().stream()
+              .filter(
+                  file ->
+                      !JavaConverters.mapAsJavaMap(file.partitionValues())
+                          .keySet()
+                          .containsAll(partitionColumns))
+              .anyMatch(file -> !syncedFiles.contains(getFileIdentity(snapshot, file.path())));
+      if (hasMissingValues) {
+        throw new NotSupportedException(
+            String.format(
+                "Cannot change the partition columns of the Delta table at %s from %s to %s while "
+                    + "it has files without values for the new columns. Rewrite the source files "
+                    + "that use the old partitioning, then run a full sync.",
+                deltaLog.dataPath(), existingColumns, partitionColumns));
+      }
+    }
+
+    private String getFileIdentity(Snapshot snapshot, String path) {
+      return DeltaPathUtils.fileIdentity(DeltaActionsConverter.getFullPathToFile(snapshot, path));
     }
 
     private Map<String, String> getConfigurationsForDeltaSync() {
