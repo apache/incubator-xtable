@@ -20,9 +20,15 @@ package org.apache.xtable.kernel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 import java.io.IOException;
 import java.net.URI;
@@ -56,6 +62,9 @@ import io.delta.kernel.data.FilteredColumnarBatch;
 import io.delta.kernel.data.Row;
 import io.delta.kernel.defaults.engine.DefaultEngine;
 import io.delta.kernel.engine.Engine;
+import io.delta.kernel.engine.JsonHandler;
+import io.delta.kernel.exceptions.ConcurrentWriteException;
+import io.delta.kernel.exceptions.TableAlreadyExistsException;
 import io.delta.kernel.internal.ScanImpl;
 import io.delta.kernel.internal.SnapshotImpl;
 import io.delta.kernel.internal.actions.AddFile;
@@ -63,6 +72,7 @@ import io.delta.kernel.utils.CloseableIterator;
 
 import org.apache.xtable.conversion.TargetTable;
 import org.apache.xtable.exception.NotSupportedException;
+import org.apache.xtable.exception.UpdateException;
 import org.apache.xtable.model.InternalSnapshot;
 import org.apache.xtable.model.InternalTable;
 import org.apache.xtable.model.metadata.TableSyncMetadata;
@@ -175,6 +185,95 @@ public class TestDeltaKernelSync {
     // The table must be left exactly as the first sync left it: the second sync's files must not
     // have been committed alongside a stale schema.
     validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile1, dataFile2)));
+  }
+
+  @Test
+  public void testCommitDuringSyncFailsSync() throws Exception {
+    InternalTable table =
+        getInternalTable(tableName, basePath, getInternalSchema(), null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+    InternalDataFile dataFile3 = getDataFile(3, Collections.emptyList(), basePath);
+
+    // Both writers find no table, and the other one creates it first.
+    prepareSync(conversionTarget, table, dataFile1);
+    syncFromOtherWriter(table, dataFile2);
+    assertThrows(TableAlreadyExistsException.class, () -> conversionTarget.completeSync());
+    validateDeltaTable(basePath, Collections.singleton(dataFile2));
+
+    // The other writer commits to the existing table.
+    prepareSync(conversionTarget, table, dataFile1);
+    syncFromOtherWriter(table, dataFile3);
+    UpdateException exception =
+        assertThrows(UpdateException.class, () -> conversionTarget.completeSync());
+    assertTrue(exception.getMessage().contains("version 0 to 1"), exception.getMessage());
+    validateDeltaTable(basePath, Collections.singleton(dataFile3));
+
+    // The next sync starts from the new version.
+    prepareSync(conversionTarget, table, dataFile1);
+    conversionTarget.completeSync();
+    validateDeltaTable(basePath, Collections.singleton(dataFile1));
+  }
+
+  @Test
+  public void testCommitWhileWritingCommitFileFailsSync() throws Exception {
+    InternalTable table =
+        getInternalTable(tableName, basePath, getInternalSchema(), null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+    syncFromOtherWriter(table, dataFile1);
+
+    // Another writer takes the version after the transaction is built. The commit only has a
+    // commitInfo, like the file-only commits that Kernel's conflict checker lets a retry pass.
+    Path competingCommit = basePath.resolve("_delta_log/00000000000000000001.json");
+    String commitInfo =
+        Files.readAllLines(basePath.resolve("_delta_log/00000000000000000000.json")).get(0);
+    assertTrue(commitInfo.startsWith("{\"commitInfo\""), commitInfo);
+    JsonHandler racingJsonHandler = spy(engine.getJsonHandler());
+    doAnswer(
+            invocation -> {
+              Files.write(competingCommit, commitInfo.getBytes());
+              return invocation.callRealMethod();
+            })
+        .when(racingJsonHandler)
+        .writeJsonFileAtomically(any(), any(), anyBoolean());
+    Engine racingEngine = spy(engine);
+    doReturn(racingJsonHandler).when(racingEngine).getJsonHandler();
+    DeltaKernelConversionTarget racingTarget =
+        new DeltaKernelConversionTarget(getTargetTable(), racingEngine);
+
+    prepareSync(racingTarget, table, dataFile2);
+    UpdateException exception =
+        assertThrows(UpdateException.class, () -> racingTarget.completeSync());
+    assertInstanceOf(ConcurrentWriteException.class, exception.getCause());
+    validateDeltaTable(basePath, Collections.singleton(dataFile1));
+  }
+
+  private TargetTable getTargetTable() {
+    return TargetTable.builder()
+        .name(tableName)
+        .basePath(basePath.toString())
+        .metadataRetention(Duration.of(1, ChronoUnit.HOURS))
+        .formatName(TableFormat.DELTA)
+        .build();
+  }
+
+  /** Runs every step of a snapshot sync except the commit. */
+  private void prepareSync(
+      DeltaKernelConversionTarget target, InternalTable table, InternalDataFile... dataFiles) {
+    target.beginSync(table);
+    target.syncMetadata(
+        TableSyncMetadata.of(LAST_COMMIT_TIME, Collections.emptyList(), "TEST", "0"));
+    target.syncSchema(table.getReadSchema());
+    target.syncPartitionSpec(table.getPartitioningFields());
+    target.syncFilesForSnapshot(PartitionFileGroup.fromFiles(Arrays.asList(dataFiles)));
+  }
+
+  private void syncFromOtherWriter(InternalTable table, InternalDataFile... dataFiles) {
+    DeltaKernelConversionTarget otherTarget =
+        new DeltaKernelConversionTarget(getTargetTable(), engine);
+    prepareSync(otherTarget, table, dataFiles);
+    otherTarget.completeSync();
   }
 
   @Test
@@ -494,15 +593,7 @@ public class TestDeltaKernelSync {
     tableName = name;
     basePath = tempDir.resolve(name);
     Files.createDirectories(basePath);
-    conversionTarget =
-        new DeltaKernelConversionTarget(
-            TargetTable.builder()
-                .name(tableName)
-                .basePath(basePath.toString())
-                .metadataRetention(Duration.of(1, ChronoUnit.HOURS))
-                .formatName(TableFormat.DELTA)
-                .build(),
-            engine);
+    conversionTarget = new DeltaKernelConversionTarget(getTargetTable(), engine);
   }
 
   private void validateDeltaTable(Path basePath, Set<InternalDataFile> expectedFiles)
