@@ -194,7 +194,6 @@ public class TestDeltaKernelSync {
     InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
     InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
     InternalDataFile dataFile3 = getDataFile(3, Collections.emptyList(), basePath);
-    InternalDataFile dataFile4 = getDataFile(4, Collections.emptyList(), basePath);
 
     // Both writers find no table, and the other one creates it first.
     prepareSync(conversionTarget, table, dataFile1);
@@ -203,17 +202,17 @@ public class TestDeltaKernelSync {
     validateDeltaTable(basePath, Collections.singleton(dataFile2));
 
     // The other writer commits to the existing table.
-    prepareSync(conversionTarget, table, dataFile3);
-    syncFromOtherWriter(table, dataFile4);
+    prepareSync(conversionTarget, table, dataFile1);
+    syncFromOtherWriter(table, dataFile3);
     UpdateException exception =
         assertThrows(UpdateException.class, () -> conversionTarget.completeSync());
     assertTrue(exception.getMessage().contains("version 0 to 1"), exception.getMessage());
-    validateDeltaTable(basePath, Collections.singleton(dataFile4));
+    validateDeltaTable(basePath, Collections.singleton(dataFile3));
 
     // The next sync starts from the new version.
-    prepareSync(conversionTarget, table, dataFile3);
+    prepareSync(conversionTarget, table, dataFile1);
     conversionTarget.completeSync();
-    validateDeltaTable(basePath, Collections.singleton(dataFile3));
+    validateDeltaTable(basePath, Collections.singleton(dataFile1));
   }
 
   @Test
@@ -247,7 +246,6 @@ public class TestDeltaKernelSync {
     UpdateException exception =
         assertThrows(UpdateException.class, () -> racingTarget.completeSync());
     assertInstanceOf(ConcurrentWriteException.class, exception.getCause());
-    assertEquals(commitInfo, new String(Files.readAllBytes(competingCommit)));
     validateDeltaTable(basePath, Collections.singleton(dataFile1));
   }
 

@@ -52,7 +52,6 @@ import org.apache.spark.SparkConf;
 import org.apache.spark.serializer.KryoSerializer;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
-import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
@@ -234,9 +233,8 @@ public class TestDeltaSync {
     // An append does not change the metadata of the table, unlike another XTable sync.
     prepareSync(table, dataFile2);
     sparkSession
-        .createDataFrame(
-            Collections.singletonList(RowFactory.create(1L, "level", 10, null)),
-            sparkSession.read().format("delta").load(basePath.toString()).schema())
+        .range(1)
+        .toDF("long_field")
         .write()
         .format("delta")
         .mode("append")
