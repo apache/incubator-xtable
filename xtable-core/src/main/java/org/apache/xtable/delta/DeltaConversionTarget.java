@@ -358,8 +358,8 @@ public class DeltaConversionTarget implements ConversionTarget {
         throw new NotSupportedException(
             String.format(
                 "Cannot change the partition columns of the Delta table at %s from %s to %s while "
-                    + "it has files without values for the new columns. Rewrite the source files "
-                    + "that use the old partitioning, then run a full sync.",
+                    + "it has files without values for the new columns. Rewrite any source files "
+                    + "that use the old partitioning, then recreate the Delta target table.",
                 deltaLog.dataPath(), existingColumns, partitionColumns));
       }
     }
