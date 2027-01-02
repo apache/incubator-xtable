@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -190,13 +191,13 @@ public class IcebergConversionSource implements ConversionSource<Snapshot> {
 
     TableScan scan =
         iceTable.newScan().useSnapshot(currentSnapshot.snapshotId()).includeColumnStats();
-    PartitionSpec partitionSpec = iceTable.spec();
+    Map<Integer, PartitionSpec> partitionSpecs = iceTable.specs();
     List<PartitionFileGroup> partitionedDataFiles;
     try (CloseableIterable<FileScanTask> files = scan.planFiles()) {
       List<InternalDataFile> irFiles = new ArrayList<>();
       for (FileScanTask fileScanTask : files) {
         DataFile file = fileScanTask.file();
-        InternalDataFile irDataFile = fromIceberg(file, partitionSpec, irTable);
+        InternalDataFile irDataFile = fromIceberg(file, partitionSpecs, irTable);
         irFiles.add(irDataFile);
       }
       partitionedDataFiles = PartitionFileGroup.fromFiles(irFiles);
@@ -213,7 +214,9 @@ public class IcebergConversionSource implements ConversionSource<Snapshot> {
   }
 
   private InternalDataFile fromIceberg(
-      DataFile file, PartitionSpec partitionSpec, InternalTable internalTable) {
+      DataFile file, Map<Integer, PartitionSpec> partitionSpecs, InternalTable internalTable) {
+    // Use the spec the file was written with; the table's current spec may differ after evolution
+    PartitionSpec partitionSpec = partitionSpecs.get(file.specId());
     List<PartitionValue> partitionValues =
         partitionConverter.toXTable(internalTable, file.partition(), partitionSpec);
     return dataFileExtractor.fromIceberg(file, partitionValues, internalTable.getReadSchema());
@@ -223,17 +226,17 @@ public class IcebergConversionSource implements ConversionSource<Snapshot> {
   public TableChange getTableChangeForCommit(Snapshot snapshot) {
     FileIO fileIO = getTableOps();
     Table iceTable = getSourceTable();
-    PartitionSpec partitionSpec = iceTable.spec();
+    Map<Integer, PartitionSpec> partitionSpecs = iceTable.specs();
     InternalTable irTable = getTable(snapshot);
 
     Set<InternalDataFile> dataFilesAdded =
         StreamSupport.stream(snapshot.addedDataFiles(fileIO).spliterator(), false)
-            .map(dataFile -> fromIceberg(dataFile, partitionSpec, irTable))
+            .map(dataFile -> fromIceberg(dataFile, partitionSpecs, irTable))
             .collect(Collectors.toSet());
 
     Set<InternalDataFile> dataFilesRemoved =
         StreamSupport.stream(snapshot.removedDataFiles(fileIO).spliterator(), false)
-            .map(dataFile -> fromIceberg(dataFile, partitionSpec, irTable))
+            .map(dataFile -> fromIceberg(dataFile, partitionSpecs, irTable))
             .collect(Collectors.toSet());
 
     InternalFilesDiff filesDiff =
