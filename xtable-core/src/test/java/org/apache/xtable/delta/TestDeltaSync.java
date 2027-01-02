@@ -102,6 +102,8 @@ import org.apache.xtable.model.storage.InternalFile;
 import org.apache.xtable.model.storage.InternalFilesDiff;
 import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
+import org.apache.xtable.model.sync.SyncResult;
+import org.apache.xtable.model.sync.SyncStatusCode;
 import org.apache.xtable.schema.SchemaFieldFinder;
 import org.apache.xtable.spi.sync.TableFormatSync;
 
@@ -217,6 +219,66 @@ public class TestDeltaSync {
     TableFormatSync.getInstance()
         .syncSnapshot(Collections.singletonList(conversionTarget), snapshot1);
     validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile3)), equalToExpr);
+  }
+
+  @Test
+  public void testPartitionSpecChangeOnExistingTable() throws Exception {
+    InternalPartitionField stringPartition = getValuePartitionField("string_field");
+    InternalPartitionField intPartition = getValuePartitionField("int_field");
+    PartitionValue stringValue = getPartitionValue(stringPartition, "level");
+    PartitionValue intValue = getPartitionValue(intPartition, 10);
+    List<InternalPartitionField> bothPartitions = Arrays.asList(stringPartition, intPartition);
+
+    InternalDataFile dataFile1 = getDataFile(1, Collections.singletonList(stringValue), basePath);
+    syncWithPartitionFields(Collections.singletonList(stringPartition), "0", dataFile1);
+
+    // dataFile1 stays in the table without a value for int_field.
+    InternalDataFile dataFile2 = getDataFile(2, Arrays.asList(stringValue, intValue), basePath);
+    SyncResult.SyncStatus status =
+        syncWithPartitionFields(bothPartitions, "1", dataFile1, dataFile2);
+    assertEquals(SyncStatusCode.ERROR, status.getStatusCode());
+    String message = status.getErrorDetails().getErrorMessage();
+    assertTrue(message.contains("Cannot change the partition columns"), message);
+    validateDeltaTable(basePath, Collections.singleton(dataFile1), null);
+
+    // Every file is replaced, so all files have values for both columns.
+    status = syncWithPartitionFields(bothPartitions, "2", dataFile2);
+    assertEquals(SyncStatusCode.SUCCESS, status.getStatusCode());
+    validateDeltaTable(basePath, Collections.singleton(dataFile2), null);
+
+    // dataFile2 stays in the table and has a value for the remaining column.
+    InternalDataFile dataFile3 = getDataFile(3, Collections.singletonList(intValue), basePath);
+    status =
+        syncWithPartitionFields(Collections.singletonList(intPartition), "3", dataFile2, dataFile3);
+    assertEquals(SyncStatusCode.SUCCESS, status.getStatusCode());
+    validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile2, dataFile3)), null);
+  }
+
+  private SyncResult.SyncStatus syncWithPartitionFields(
+      List<InternalPartitionField> partitionFields,
+      String sourceIdentifier,
+      InternalDataFile... dataFiles) {
+    InternalTable table =
+        getInternalTable(
+            tableName, basePath, getInternalSchema(), partitionFields, LAST_COMMIT_TIME);
+    return TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget),
+            buildSnapshot(table, sourceIdentifier, dataFiles))
+        .get(TableFormat.DELTA)
+        .getTableFormatSyncStatus();
+  }
+
+  private InternalPartitionField getValuePartitionField(String fieldName) {
+    return InternalPartitionField.builder()
+        .sourceField(
+            SchemaFieldFinder.getInstance().findFieldByPath(getInternalSchema(), fieldName))
+        .transformType(PartitionTransformType.VALUE)
+        .build();
+  }
+
+  private static PartitionValue getPartitionValue(InternalPartitionField field, Object value) {
+    return PartitionValue.builder().partitionField(field).range(Range.scalar(value)).build();
   }
 
   @Test

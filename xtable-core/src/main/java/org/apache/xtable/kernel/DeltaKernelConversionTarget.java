@@ -22,6 +22,7 @@ import static io.delta.kernel.utils.CloseableIterable.inMemoryIterable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -111,6 +112,9 @@ import org.apache.xtable.spi.sync.ConversionTarget;
  *       org.apache.xtable.delta.DeltaConversionTargetConfig#USE_KERNEL} to {@code false} to fall
  *       back to the Delta Standalone target, which does support this. Tracked upstream:
  *       https://github.com/delta-io/delta/issues/4305
+ *   <li><strong>Partition Changes:</strong> Delta Kernel only sets partition columns on {@code
+ *       CREATE_TABLE}. {@link #syncPartitionSpec(List)} throws {@link NotSupportedException} when
+ *       an existing table is partitioned by other columns than the source.
  *   <li><strong>Internal API Usage:</strong> This implementation casts to internal classes
  *       (SnapshotImpl, TableImpl) to access metadata and commit history, as Delta Kernel 4.0.0
  *       lacks public APIs for these operations. These casts are brittle and may break on version
@@ -289,6 +293,7 @@ public class DeltaKernelConversionTarget implements ConversionTarget {
         }
       }
     }
+    transactionState.validatePartitionColumnsUnchanged();
   }
 
   @Override
@@ -414,6 +419,26 @@ public class DeltaKernelConversionTarget implements ConversionTarget {
      */
     void addPartitionColumn(String columnName) {
       partitionColumns.add(columnName);
+    }
+
+    /**
+     * Fails the sync if an existing table is partitioned by other columns than the source, since
+     * Kernel only sets the partition columns when it creates a table. The order is not compared,
+     * because Delta keys partition values by column name.
+     */
+    private void validatePartitionColumnsUnchanged() {
+      if (!tableExists) {
+        return;
+      }
+      List<String> existingColumns = cachedSnapshot.getPartitionColumnNames();
+      if (!new HashSet<>(existingColumns).equals(new HashSet<>(partitionColumns))) {
+        throw new NotSupportedException(
+            String.format(
+                "Cannot change the partition columns of the existing Delta table at %s from %s to "
+                    + "%s. Rewrite any source files that use the old partitioning, then recreate "
+                    + "the Delta target table.",
+                basePath, existingColumns, partitionColumns));
+      }
     }
 
     /**
