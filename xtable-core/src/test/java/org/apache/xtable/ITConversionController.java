@@ -59,6 +59,15 @@ import java.util.stream.StreamSupport;
 import lombok.Builder;
 import lombok.Value;
 
+import org.apache.paimon.catalog.Catalog;
+import org.apache.paimon.data.BinaryString;
+import org.apache.paimon.data.GenericArray;
+import org.apache.paimon.data.GenericMap;
+import org.apache.paimon.data.GenericRow;
+import org.apache.paimon.schema.Schema;
+import org.apache.paimon.schema.SchemaChange;
+import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.types.DataTypes;
 import org.apache.spark.SparkConf;
 import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.sql.Dataset;
@@ -1214,6 +1223,80 @@ public class ITConversionController {
       conversionController.sync(conversionConfig, conversionSourceProvider);
       checkDatasetEquivalence(DELTA, table, Collections.singletonList(ICEBERG), 30);
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(SyncMode.class)
+  public void testPaimonCollectionColumnsToIceberg(SyncMode syncMode) {
+    String tableName = getTableName();
+    Schema schema =
+        Schema.newBuilder()
+            .column("id", DataTypes.INT())
+            .column("tags", DataTypes.ARRAY(DataTypes.STRING()))
+            .column("matrix", DataTypes.ARRAY(DataTypes.ARRAY(DataTypes.INT())))
+            .column("counts", DataTypes.MAP(DataTypes.STRING(), DataTypes.INT()))
+            .column(
+                "items",
+                DataTypes.ARRAY(
+                    DataTypes.ROW(
+                        DataTypes.FIELD(0, "x", DataTypes.INT()),
+                        DataTypes.FIELD(1, "ys", DataTypes.ARRAY(DataTypes.INT())))))
+            .option("bucket", "-1")
+            .build();
+    Catalog catalog =
+        TestPaimonTable.createFilesystemCatalog(
+            tempDir.resolve(tableName).toUri().toString(), jsc.hadoopConfiguration());
+    FileStoreTable table = TestPaimonTable.createTable(catalog, tableName, schema);
+    ConversionSourceProvider<?> conversionSourceProvider = getConversionSourceProvider(PAIMON);
+    ConversionConfig conversionConfig =
+        getTableSyncConfig(
+            PAIMON,
+            syncMode,
+            tableName,
+            new TestPaimonTable(table, null),
+            Collections.singletonList(ICEBERG),
+            null,
+            null);
+
+    TestPaimonTable.writeRowsWithoutCompaction(
+        table, Collections.singletonList(paimonCollectionRow(1)));
+    conversionController.sync(conversionConfig, conversionSourceProvider);
+    List<String> expectedRows = new ArrayList<>();
+    expectedRows.add(
+        "{\"id\":1,\"tags\":[\"tag1\"],\"matrix\":[[1,2],[3]],\"counts\":{\"key1\":1},"
+            + "\"items\":[{\"x\":1,\"ys\":[1,2]}]}");
+    assertEquals(expectedRows, readIcebergRowsAsJson(table));
+
+    // The data file written before the rename has to stay readable.
+    table = TestPaimonTable.alterTable(catalog, table, SchemaChange.renameColumn("tags", "labels"));
+    TestPaimonTable.writeRowsWithoutCompaction(
+        table, Collections.singletonList(paimonCollectionRow(2)));
+    conversionController.sync(conversionConfig, conversionSourceProvider);
+    expectedRows.set(0, expectedRows.get(0).replace("tags", "labels"));
+    expectedRows.add(
+        "{\"id\":2,\"labels\":[\"tag2\"],\"matrix\":[[2,3],[4]],\"counts\":{\"key2\":2},"
+            + "\"items\":[{\"x\":2,\"ys\":[2,3]}]}");
+    assertEquals(expectedRows, readIcebergRowsAsJson(table));
+  }
+
+  private static GenericRow paimonCollectionRow(int id) {
+    GenericArray ints = new GenericArray(new int[] {id, id + 1});
+    return GenericRow.of(
+        id,
+        new GenericArray(new Object[] {BinaryString.fromString("tag" + id)}),
+        new GenericArray(new Object[] {ints, new GenericArray(new int[] {id + 2})}),
+        new GenericMap(Collections.singletonMap(BinaryString.fromString("key" + id), id)),
+        new GenericArray(new Object[] {GenericRow.of(id, ints)}));
+  }
+
+  private static List<String> readIcebergRowsAsJson(FileStoreTable table) {
+    return sparkSession
+        .read()
+        .format("iceberg")
+        .load(table.location().toString())
+        .orderBy("id")
+        .toJSON()
+        .collectAsList();
   }
 
   @Test

@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.paimon.format.parquet.ParquetSchemaConverter;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.BigIntType;
@@ -46,6 +47,8 @@ import org.apache.paimon.types.SmallIntType;
 import org.apache.paimon.types.TimestampType;
 import org.apache.paimon.types.TinyIntType;
 import org.apache.paimon.types.VarCharType;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -53,6 +56,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.apache.xtable.model.schema.InternalField;
 import org.apache.xtable.model.schema.InternalSchema;
 import org.apache.xtable.model.schema.InternalType;
+import org.apache.xtable.parquet.ParquetSchemaExtractor;
 
 public class TestPaimonSchemaExtractor {
   private static final PaimonSchemaExtractor schemaExtractor = PaimonSchemaExtractor.getInstance();
@@ -444,6 +448,7 @@ public class TestPaimonSchemaExtractor {
     InternalField arrayElementField =
         InternalField.builder()
             .name("_one_field_element")
+            .fieldId(536884224)
             .parentPath("array_field")
             .schema(
                 InternalSchema.builder()
@@ -475,6 +480,7 @@ public class TestPaimonSchemaExtractor {
     InternalField mapKeyField =
         InternalField.builder()
             .name("_one_field_key")
+            .fieldId(536856574)
             .parentPath("map_field")
             .schema(
                 InternalSchema.builder()
@@ -486,6 +492,7 @@ public class TestPaimonSchemaExtractor {
     InternalField mapValueField =
         InternalField.builder()
             .name("_one_field_value")
+            .fieldId(536885248)
             .parentPath("map_field")
             .schema(
                 InternalSchema.builder()
@@ -508,6 +515,52 @@ public class TestPaimonSchemaExtractor {
             .defaultValue(InternalField.Constants.NULL_DEFAULT_VALUE)
             .build();
     assertField(paimonField, expectedField);
+  }
+
+  @Test
+  void testCollectionFieldIdsMatchParquetFiles() {
+    DataType structType =
+        new RowType(
+            Collections.singletonList(
+                new DataField(7, "scores", new ArrayType(new ArrayType(new IntType())))));
+    RowType rowType =
+        new RowType(
+            Arrays.asList(
+                new DataField(
+                    3,
+                    "nested_map",
+                    new MapType(
+                        new VarCharType(255),
+                        new MapType(new IntType(), new ArrayType(new IntType())))),
+                new DataField(5, "structs", new ArrayType(structType))));
+    TableSchema paimonSchema =
+        new TableSchema(
+            0,
+            rowType.getFields(),
+            7,
+            Collections.emptyList(),
+            Collections.emptyList(),
+            new HashMap<>(),
+            "");
+
+    InternalSchema actual = schemaExtractor.toInternalSchema(paimonSchema);
+    // The ids have to match the ones Paimon writes to the data files.
+    // Paimon shades Parquet, so its schema is parsed back from the text form.
+    MessageType parquetSchema =
+        MessageTypeParser.parseMessageType(
+            ParquetSchemaConverter.convertToParquetMessageType(rowType).toString());
+    InternalSchema fileSchema =
+        ParquetSchemaExtractor.getInstance().toInternalSchema(parquetSchema, null);
+
+    Map<String, Integer> actualIds = getFieldIds(actual);
+    assertEquals(11, actualIds.size());
+    assertEquals(getFieldIds(fileSchema), actualIds);
+  }
+
+  private static Map<String, Integer> getFieldIds(InternalSchema schema) {
+    Map<String, Integer> fieldIds = new HashMap<>();
+    schema.getAllFields().forEach(field -> fieldIds.put(field.getPath(), field.getFieldId()));
+    return fieldIds;
   }
 
   @Test
