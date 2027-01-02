@@ -21,6 +21,7 @@ package org.apache.xtable.delta;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD;
 
@@ -51,6 +52,7 @@ import org.apache.spark.SparkConf;
 import org.apache.spark.serializer.KryoSerializer;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
@@ -71,6 +73,7 @@ import scala.Option;
 import scala.collection.JavaConverters;
 import scala.collection.Seq;
 
+import io.delta.exceptions.ConcurrentAppendException;
 import io.delta.standalone.DeltaLog;
 import io.delta.standalone.DeltaScan;
 import io.delta.standalone.Snapshot;
@@ -217,6 +220,43 @@ public class TestDeltaSync {
     TableFormatSync.getInstance()
         .syncSnapshot(Collections.singletonList(conversionTarget), snapshot1);
     validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile3)), equalToExpr);
+  }
+
+  @Test
+  public void testAppendDuringSyncFailsSync() throws Exception {
+    InternalTable table =
+        getInternalTable(tableName, basePath, getInternalSchema(), null, LAST_COMMIT_TIME);
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    InternalDataFile dataFile2 = getDataFile(2, Collections.emptyList(), basePath);
+    prepareSync(table, dataFile1);
+    conversionTarget.completeSync();
+
+    // An append does not change the metadata of the table, unlike another XTable sync.
+    prepareSync(table, dataFile2);
+    sparkSession
+        .createDataFrame(
+            Collections.singletonList(RowFactory.create(1L, "level", 10, null)),
+            sparkSession.read().format("delta").load(basePath.toString()).schema())
+        .write()
+        .format("delta")
+        .mode("append")
+        .save(basePath.toString());
+    assertThrows(ConcurrentAppendException.class, () -> conversionTarget.completeSync());
+
+    // The next sync starts from the new version and removes the appended file.
+    prepareSync(table, dataFile2);
+    conversionTarget.completeSync();
+    validateDeltaTable(basePath, Collections.singleton(dataFile2), null);
+  }
+
+  /** Runs every step of a snapshot sync except the commit. */
+  private void prepareSync(InternalTable table, InternalDataFile... dataFiles) {
+    conversionTarget.beginSync(table);
+    conversionTarget.syncMetadata(
+        TableSyncMetadata.of(LAST_COMMIT_TIME, Collections.emptyList(), "TEST", "0"));
+    conversionTarget.syncSchema(table.getReadSchema());
+    conversionTarget.syncPartitionSpec(table.getPartitioningFields());
+    conversionTarget.syncFilesForSnapshot(PartitionFileGroup.fromFiles(Arrays.asList(dataFiles)));
   }
 
   @Test

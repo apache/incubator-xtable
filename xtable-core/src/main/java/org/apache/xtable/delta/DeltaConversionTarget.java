@@ -293,6 +293,9 @@ public class DeltaConversionTarget implements ConversionTarget {
         DeltaLog deltaLog, String tableName, Instant latestCommitTime, long retentionInHours) {
       this.deltaLog = deltaLog;
       this.transaction = deltaLog.startTransaction();
+      // The changes depend on all files in the table, so files that another writer adds or
+      // removes in the meantime are conflicts. Delta only checks for them if the table was read.
+      this.transaction.readWholeTable();
       this.latestSchema = deltaLog.snapshot().schema();
       this.commitTime = latestCommitTime;
       this.partitionColumns = new ArrayList<>();
