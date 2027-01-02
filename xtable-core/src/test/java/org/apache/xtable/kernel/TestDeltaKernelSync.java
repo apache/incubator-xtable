@@ -178,6 +178,82 @@ public class TestDeltaKernelSync {
   }
 
   @Test
+  public void testPartitionSpecChangeOnExistingTableFailsSync() throws Exception {
+    InternalPartitionField stringPartition = getValuePartitionField("string_field");
+    InternalPartitionField intPartition = getValuePartitionField("int_field");
+    PartitionValue stringValue = getPartitionValue(stringPartition, "level");
+    PartitionValue intValue = getPartitionValue(intPartition, 10);
+
+    InternalDataFile dataFile1 = getDataFile(1, Arrays.asList(stringValue, intValue), basePath);
+    syncWithPartitionFields(Arrays.asList(stringPartition, intPartition), "0", dataFile1);
+
+    // Delta keys partition values by column name, so the order of the columns does not matter.
+    InternalDataFile dataFile2 = getDataFile(2, Arrays.asList(intValue, stringValue), basePath);
+    SyncResult.SyncStatus reordered =
+        syncWithPartitionFields(
+            Arrays.asList(intPartition, stringPartition), "1", dataFile1, dataFile2);
+    assertEquals(SyncStatusCode.SUCCESS, reordered.getStatusCode());
+
+    InternalDataFile dataFile3 = getDataFile(3, Collections.singletonList(stringValue), basePath);
+    InternalDataFile dataFile4 = getDataFile(4, Collections.emptyList(), basePath);
+    assertPartitionChangeRejected(
+        syncWithPartitionFields(Collections.singletonList(stringPartition), "2", dataFile3));
+    assertPartitionChangeRejected(syncWithPartitionFields(Collections.emptyList(), "3", dataFile4));
+    assertPartitionChangeRejected(syncWithPartitionFields(null, "4", dataFile4));
+    validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile1, dataFile2)));
+  }
+
+  @Test
+  public void testPartitioningExistingUnpartitionedTableFailsSync() throws Exception {
+    InternalDataFile dataFile1 = getDataFile(1, Collections.emptyList(), basePath);
+    syncWithPartitionFields(null, "0", dataFile1);
+
+    InternalPartitionField partition = getValuePartitionField("string_field");
+    InternalDataFile dataFile2 =
+        getDataFile(2, Collections.singletonList(getPartitionValue(partition, "level")), basePath);
+    assertPartitionChangeRejected(
+        syncWithPartitionFields(Collections.singletonList(partition), "1", dataFile2));
+    validateDeltaTable(basePath, Collections.singleton(dataFile1));
+  }
+
+  private static void assertPartitionChangeRejected(SyncResult.SyncStatus status) {
+    assertEquals(SyncStatusCode.ERROR, status.getStatusCode());
+    String message = status.getErrorDetails().getErrorMessage();
+    assertTrue(message.contains("Cannot change the partition columns"), message);
+  }
+
+  private SyncResult.SyncStatus syncWithPartitionFields(
+      List<InternalPartitionField> partitionFields,
+      String sourceIdentifier,
+      InternalDataFile... dataFiles) {
+    InternalTable table =
+        getInternalTable(
+            tableName, basePath, getInternalSchema(), partitionFields, LAST_COMMIT_TIME);
+    return TableFormatSync.getInstance()
+        .syncSnapshot(
+            Collections.singletonList(conversionTarget),
+            buildSnapshot(table, sourceIdentifier, dataFiles))
+        .get(TableFormat.DELTA)
+        .getTableFormatSyncStatus();
+  }
+
+  private InternalPartitionField getValuePartitionField(String fieldName) {
+    InternalField sourceField =
+        getInternalSchema().getFields().stream()
+            .filter(field -> field.getName().equals(fieldName))
+            .findFirst()
+            .get();
+    return InternalPartitionField.builder()
+        .sourceField(sourceField)
+        .transformType(PartitionTransformType.VALUE)
+        .build();
+  }
+
+  private static PartitionValue getPartitionValue(InternalPartitionField field, Object value) {
+    return PartitionValue.builder().partitionField(field).range(Range.scalar(value)).build();
+  }
+
+  @Test
   public void testFileRemovalWithCheckpoint() throws Exception {
     // This test does 11 syncs to trigger checkpoint creation (happens at 10th commit)
     // and verifies that file removal works correctly after checkpoint exists
