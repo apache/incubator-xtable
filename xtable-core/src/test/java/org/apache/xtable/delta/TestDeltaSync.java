@@ -296,6 +296,12 @@ public class TestDeltaSync {
     TableFormatSync.getInstance()
         .syncSnapshot(Collections.singletonList(conversionTarget), snapshot1);
     validateDeltaTable(basePath, new HashSet<>(Arrays.asList(dataFile2)), CombinedExpr);
+    assertEquals(
+        Arrays.asList("string_field", "int_field"),
+        DeltaLog.forTable(new Configuration(), basePath.toString())
+            .snapshot()
+            .getMetadata()
+            .getPartitionColumns());
   }
 
   // As of delta version 2.1.1, there is no way to use generated partition filters when listing

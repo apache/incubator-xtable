@@ -271,6 +271,31 @@ public class TestDeltaPartitionExtractor {
     assertEquals(expectedInternalPartitionFields, internalPartitionFields);
   }
 
+  @Test
+  public void testDatePartsDeclaredInAnyOrder() {
+    StructType tableSchema = getSchemaWithFields(Arrays.asList("id", "birthDate"));
+    StructType partitionSchema =
+        getSchemaWithFields(
+            Arrays.asList("hourOfBirth", "id", "yearOfBirth", "dayOfBirth", "monthOfBirth"));
+    InternalSchema internalSchema = deltaSchemaExtractor.toInternalSchema(tableSchema);
+    List<InternalPartitionField> expectedInternalPartitionFields =
+        Arrays.asList(
+            InternalPartitionField.builder()
+                .sourceField(
+                    InternalField.builder().name("birthDate").schema(TIMESTAMP_SCHEMA).build())
+                .partitionFieldNames(
+                    Arrays.asList("yearOfBirth", "monthOfBirth", "dayOfBirth", "hourOfBirth"))
+                .transformType(PartitionTransformType.HOUR)
+                .build(),
+            InternalPartitionField.builder()
+                .sourceField(internalSchema.getFields().get(0))
+                .transformType(PartitionTransformType.VALUE)
+                .build());
+    assertEquals(
+        expectedInternalPartitionFields,
+        deltaPartitionExtractor.convertFromDeltaPartitionFormat(internalSchema, partitionSchema));
+  }
+
   // Test for preserving order of partition columns.
   @Test
   public void testCombinationOfPlainAndGeneratedColumns() {

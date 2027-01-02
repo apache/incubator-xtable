@@ -367,11 +367,7 @@ public class TestDeltaKernelSync {
     // Verify partition columns
     Table deltaTable = Table.forPath(engine, basePath.toString());
     Snapshot snapshot = deltaTable.getLatestSnapshot(engine);
-    SnapshotImpl snapshotImpl = (SnapshotImpl) snapshot;
-    Set<String> partitionColumns = snapshotImpl.getMetadata().getPartitionColNames();
-    assertEquals(2, partitionColumns.size());
-    assertTrue(partitionColumns.contains("string_field"));
-    assertTrue(partitionColumns.contains("int_field"));
+    assertEquals(Arrays.asList("string_field", "int_field"), snapshot.getPartitionColumnNames());
   }
 
   @Test
