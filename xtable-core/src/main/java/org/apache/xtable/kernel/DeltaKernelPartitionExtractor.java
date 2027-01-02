@@ -26,6 +26,7 @@ import static org.apache.xtable.delta.DeltaValueConverter.convertToDeltaPartitio
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -40,9 +41,6 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.NoArgsConstructor;
 import lombok.extern.log4j.Log4j2;
-
-import com.google.common.collect.Iterators;
-import com.google.common.collect.PeekingIterator;
 
 import io.delta.kernel.types.DataType;
 import io.delta.kernel.types.DateType;
@@ -113,11 +111,9 @@ public class DeltaKernelPartitionExtractor {
    */
   private List<InternalPartitionField> getInternalPartitionFields(
       StructType partitionSchema, InternalSchema internalSchema) {
-    PeekingIterator<StructField> itr =
-        Iterators.peekingIterator(partitionSchema.fields().iterator());
     List<InternalPartitionField> partitionFields = new ArrayList<>(partitionSchema.fields().size());
-    while (itr.hasNext()) {
-      StructField currPartitionField = itr.peek();
+    Set<String> dateSourceColumns = new HashSet<>();
+    for (StructField currPartitionField : partitionSchema.fields()) {
       if (!currPartitionField.getMetadata().contains(DELTA_GENERATION_EXPRESSION)) {
         partitionFields.add(
             InternalPartitionField.builder()
@@ -126,11 +122,8 @@ public class DeltaKernelPartitionExtractor {
                         .findFieldByPath(internalSchema, currPartitionField.getName()))
                 .transformType(PartitionTransformType.VALUE)
                 .build());
-        itr.next(); // consume the field.
       } else {
         // Partition contains generated expression.
-        // if it starts with year we should consume until we hit field with no generated expression
-        // or we hit a field with generated expression that is of cast or date format.
         String expr = currPartitionField.getMetadata().getString(DELTA_GENERATION_EXPRESSION);
         ParsedGeneratedExpr parsedGeneratedExpr =
             ParsedGeneratedExpr.buildFromString(currPartitionField.getName(), expr);
@@ -138,40 +131,37 @@ public class DeltaKernelPartitionExtractor {
           partitionFields.add(
               getPartitionWithDateTransform(
                   currPartitionField.getName(), parsedGeneratedExpr, internalSchema));
-          itr.next(); // consume the field.
         } else if (ParsedGeneratedExpr.GeneratedExprType.DATE_FORMAT
             == parsedGeneratedExpr.generatedExprType) {
           partitionFields.add(
               getPartitionWithDateFormatTransform(
                   currPartitionField.getName(), parsedGeneratedExpr, internalSchema));
-          itr.next(); // consume the field.
-        } else {
-          // consume until we hit field with no generated expression or generated expression
-          // that is not of type cast or date format.
-          List<ParsedGeneratedExpr> parsedGeneratedExprs = new ArrayList<>();
-          while (itr.hasNext()
-              && currPartitionField.getMetadata().contains(DELTA_GENERATION_EXPRESSION)) {
-            expr = currPartitionField.getMetadata().getString(DELTA_GENERATION_EXPRESSION);
-            parsedGeneratedExpr =
-                ParsedGeneratedExpr.buildFromString(currPartitionField.getName(), expr);
-
-            if (ParsedGeneratedExpr.GeneratedExprType.CAST == parsedGeneratedExpr.generatedExprType
-                || ParsedGeneratedExpr.GeneratedExprType.DATE_FORMAT
-                    == parsedGeneratedExpr.generatedExprType) {
-              break;
-            }
-            parsedGeneratedExprs.add(parsedGeneratedExpr);
-            itr.next(); // consume the field
-            if (itr.hasNext()) {
-              currPartitionField = itr.peek();
-            }
-          }
+        } else if (dateSourceColumns.add(parsedGeneratedExpr.sourceColumn)) {
+          // The year, month, day and hour columns of a source column form one partition field,
+          // whatever order they are declared in and even if other columns are between them.
           partitionFields.add(
-              getPartitionColumnsForHourOrDayOrMonthOrYear(parsedGeneratedExprs, internalSchema));
+              getPartitionColumnsForHourOrDayOrMonthOrYear(
+                  getDateParts(partitionSchema, parsedGeneratedExpr.sourceColumn), internalSchema));
         }
       }
     }
     return partitionFields;
+  }
+
+  /** Returns the year, month, day and hour columns of a source column, in that order. */
+  private List<ParsedGeneratedExpr> getDateParts(StructType partitionSchema, String sourceColumn) {
+    return partitionSchema.fields().stream()
+        .filter(field -> field.getMetadata().contains(DELTA_GENERATION_EXPRESSION))
+        .map(
+            field ->
+                ParsedGeneratedExpr.buildFromString(
+                    field.getName(), field.getMetadata().getString(DELTA_GENERATION_EXPRESSION)))
+        .filter(
+            expr ->
+                GRANULARITIES.contains(expr.generatedExprType)
+                    && expr.sourceColumn.equals(sourceColumn))
+        .sorted(Comparator.comparing(expr -> GRANULARITIES.indexOf(expr.generatedExprType)))
+        .collect(Collectors.toList());
   }
 
   private InternalPartitionField getPartitionColumnsForHourOrDayOrMonthOrYear(
