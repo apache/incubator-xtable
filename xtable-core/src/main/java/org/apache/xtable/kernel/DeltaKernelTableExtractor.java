@@ -50,11 +50,10 @@ public class DeltaKernelTableExtractor {
     // Get schema from Delta Kernel's snapshot
     StructType schema = snapshot.getSchema();
     InternalSchema internalSchema = schemaExtractor.toInternalSchema(schema);
-    StructType partitionSchema = DeltaKernelUtils.getPartitionSchema(snapshot);
-
     List<InternalPartitionField> partitionFields =
         DeltaKernelPartitionExtractor.getInstance()
-            .convertFromDeltaPartitionFormat(internalSchema, partitionSchema);
+            .convertFromDeltaPartitionFormat(
+                internalSchema, DeltaKernelUtils.getPartitionSchema(snapshot));
 
     DataLayoutStrategy dataLayoutStrategy =
         !partitionFields.isEmpty()

@@ -32,7 +32,6 @@ import io.delta.kernel.internal.InternalScanFileUtils;
 import io.delta.kernel.internal.ScanImpl;
 import io.delta.kernel.internal.SnapshotImpl;
 import io.delta.kernel.internal.actions.AddFile;
-import io.delta.kernel.types.StructType;
 import io.delta.kernel.utils.CloseableIterator;
 
 import org.apache.xtable.model.schema.InternalField;
@@ -95,9 +94,9 @@ public class DeltaKernelDataFileExtractor {
       String provider = ((SnapshotImpl) snapshot).getMetadata().getFormat().getProvider();
       this.fileFormat = actionsConverter.convertToFileFormat(provider);
 
-      StructType partitionSchema = DeltaKernelUtils.getPartitionSchema(snapshot);
       this.partitionFields =
-          partitionExtractor.convertFromDeltaPartitionFormat(schema, partitionSchema);
+          partitionExtractor.convertFromDeltaPartitionFormat(
+              schema, DeltaKernelUtils.getPartitionSchema(snapshot));
 
       ScanImpl myScan = (ScanImpl) snapshot.getScanBuilder().build();
       this.scanFiles = myScan.getScanFiles(engine, includeColumnStats);

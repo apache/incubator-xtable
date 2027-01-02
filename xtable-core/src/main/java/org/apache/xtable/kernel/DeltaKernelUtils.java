@@ -18,7 +18,6 @@
  
 package org.apache.xtable.kernel;
 
-import java.util.List;
 import java.util.stream.Collectors;
 
 import lombok.experimental.UtilityClass;
@@ -27,7 +26,6 @@ import io.delta.kernel.Snapshot;
 import io.delta.kernel.Table;
 import io.delta.kernel.engine.Engine;
 import io.delta.kernel.exceptions.TableNotFoundException;
-import io.delta.kernel.types.StructField;
 import io.delta.kernel.types.StructType;
 
 /**
@@ -48,9 +46,8 @@ public class DeltaKernelUtils {
    */
   static StructType getPartitionSchema(Snapshot snapshot) {
     StructType schema = snapshot.getSchema();
-    List<StructField> partitionFields =
-        snapshot.getPartitionColumnNames().stream().map(schema::get).collect(Collectors.toList());
-    return new StructType(partitionFields);
+    return new StructType(
+        snapshot.getPartitionColumnNames().stream().map(schema::get).collect(Collectors.toList()));
   }
 
   /**
