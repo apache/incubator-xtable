@@ -30,6 +30,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import org.apache.paimon.schema.TableSchema;
+import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.BigIntType;
 import org.apache.paimon.types.BinaryType;
@@ -95,7 +96,12 @@ public class PaimonSchemaExtractor {
               .fieldId(dataField.id())
               .parentPath(null)
               .schema(
-                  fromPaimonType(dataField.type(), dataField.name(), dataField.type().isNullable()))
+                  fromPaimonType(
+                      dataField.type(),
+                      dataField.name(),
+                      dataField.type().isNullable(),
+                      dataField.id(),
+                      0))
               .defaultValue(
                   dataField.type().isNullable() ? InternalField.Constants.NULL_DEFAULT_VALUE : null)
               .build();
@@ -104,7 +110,13 @@ public class PaimonSchemaExtractor {
     return fields;
   }
 
-  private InternalSchema fromPaimonType(DataType type, String fieldPath, boolean nullable) {
+  /**
+   * @param fieldId the id of the closest enclosing table column or struct field. Paimon derives the
+   *     ids it writes to Parquet for list elements, map keys and map values from it.
+   * @param depth the number of lists and maps between that field and this type
+   */
+  private InternalSchema fromPaimonType(
+      DataType type, String fieldPath, boolean nullable, int fieldId, int depth) {
     InternalType internalType;
     List<InternalField> fields = null;
     Map<InternalSchema.MetadataKey, Object> metadata = null;
@@ -168,7 +180,9 @@ public class PaimonSchemaExtractor {
                     fromPaimonType(
                         df.type(),
                         SchemaUtils.getFullyQualifiedPath(fieldPath, df.name()),
-                        df.type().isNullable()))
+                        df.type().isNullable(),
+                        df.id(),
+                        0))
                 .defaultValue(
                     df.type().isNullable() ? InternalField.Constants.NULL_DEFAULT_VALUE : null)
                 .build());
@@ -182,10 +196,13 @@ public class PaimonSchemaExtractor {
               at.getElementType(),
               SchemaUtils.getFullyQualifiedPath(
                   fieldPath, InternalField.Constants.ARRAY_ELEMENT_FIELD_NAME),
-              at.getElementType().isNullable());
+              at.getElementType().isNullable(),
+              fieldId,
+              depth + 1);
       InternalField elementField =
           InternalField.builder()
               .name(InternalField.Constants.ARRAY_ELEMENT_FIELD_NAME)
+              .fieldId(SpecialFields.getArrayElementFieldId(fieldId, depth + 1))
               .parentPath(fieldPath)
               .schema(elementSchema)
               .build();
@@ -198,10 +215,13 @@ public class PaimonSchemaExtractor {
               mt.getKeyType(),
               SchemaUtils.getFullyQualifiedPath(
                   fieldPath, InternalField.Constants.MAP_KEY_FIELD_NAME),
-              false);
+              false,
+              fieldId,
+              depth + 1);
       InternalField keyField =
           InternalField.builder()
               .name(InternalField.Constants.MAP_KEY_FIELD_NAME)
+              .fieldId(SpecialFields.getMapKeyFieldId(fieldId, depth + 1))
               .parentPath(fieldPath)
               .schema(keySchema)
               .build();
@@ -210,10 +230,13 @@ public class PaimonSchemaExtractor {
               mt.getValueType(),
               SchemaUtils.getFullyQualifiedPath(
                   fieldPath, InternalField.Constants.MAP_VALUE_FIELD_NAME),
-              mt.getValueType().isNullable());
+              mt.getValueType().isNullable(),
+              fieldId,
+              depth + 1);
       InternalField valueField =
           InternalField.builder()
               .name(InternalField.Constants.MAP_VALUE_FIELD_NAME)
+              .fieldId(SpecialFields.getMapValueFieldId(fieldId, depth + 1))
               .parentPath(fieldPath)
               .schema(valueSchema)
               .build();
