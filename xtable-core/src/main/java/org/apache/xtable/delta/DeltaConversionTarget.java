@@ -351,12 +351,9 @@ public class DeltaConversionTarget implements ConversionTarget {
               .collect(Collectors.toSet());
       boolean hasMissingValues =
           snapshot.allFiles().collectAsList().stream()
-              .filter(
-                  file ->
-                      !JavaConverters.mapAsJavaMap(file.partitionValues())
-                          .keySet()
-                          .containsAll(partitionColumns))
-              .anyMatch(file -> !syncedFiles.contains(getFileIdentity(snapshot, file.path())));
+              .filter(file -> !syncedFiles.contains(getFileIdentity(snapshot, file.path())))
+              .map(file -> JavaConverters.mapAsJavaMap(file.partitionValues()).keySet())
+              .anyMatch(columns -> !columns.containsAll(partitionColumns));
       if (hasMissingValues) {
         throw new NotSupportedException(
             String.format(

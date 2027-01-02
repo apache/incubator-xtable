@@ -422,10 +422,9 @@ public class DeltaKernelConversionTarget implements ConversionTarget {
     }
 
     /**
-     * Fails the sync if an existing table is partitioned by other columns than the source. Kernel
-     * only sets the partition columns when it creates a table, so the commit would add files whose
-     * partition values do not match the table's partition columns. The order is not compared, since
-     * Delta keys partition values by column name.
+     * Fails the sync if an existing table is partitioned by other columns than the source, since
+     * Kernel only sets the partition columns when it creates a table. The order is not compared,
+     * because Delta keys partition values by column name.
      */
     private void validatePartitionColumnsUnchanged() {
       if (!tableExists) {

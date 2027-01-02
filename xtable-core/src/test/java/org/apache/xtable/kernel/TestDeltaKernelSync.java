@@ -81,6 +81,7 @@ import org.apache.xtable.model.storage.PartitionFileGroup;
 import org.apache.xtable.model.storage.TableFormat;
 import org.apache.xtable.model.sync.SyncResult;
 import org.apache.xtable.model.sync.SyncStatusCode;
+import org.apache.xtable.schema.SchemaFieldFinder;
 import org.apache.xtable.spi.sync.TableFormatSync;
 
 /**
@@ -238,13 +239,9 @@ public class TestDeltaKernelSync {
   }
 
   private InternalPartitionField getValuePartitionField(String fieldName) {
-    InternalField sourceField =
-        getInternalSchema().getFields().stream()
-            .filter(field -> field.getName().equals(fieldName))
-            .findFirst()
-            .get();
     return InternalPartitionField.builder()
-        .sourceField(sourceField)
+        .sourceField(
+            SchemaFieldFinder.getInstance().findFieldByPath(getInternalSchema(), fieldName))
         .transformType(PartitionTransformType.VALUE)
         .build();
   }
