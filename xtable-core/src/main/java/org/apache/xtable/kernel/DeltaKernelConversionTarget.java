@@ -478,7 +478,13 @@ public class DeltaKernelConversionTarget implements ConversionTarget {
       Map<String, String> tableProperties = getConfigurationsForDeltaSync();
       txnBuilder = txnBuilder.withTableProperties(engine, tableProperties);
 
+      // The actions are only valid for the version they were computed from. On a conflict, Kernel
+      // retries on top of the other commit without checking which files it added or removed, so
+      // fail instead. The next sync starts from the new version.
+      txnBuilder = txnBuilder.withMaxRetries(0);
+
       Transaction txn = txnBuilder.build(engine);
+      validateTableUnchanged(txn);
       List<Row> allActionRows = new ArrayList<>();
 
       // Iterate through actions (Java List) and convert to Row format
@@ -525,6 +531,21 @@ public class DeltaKernelConversionTarget implements ConversionTarget {
       // - Operation type metadata (like DeltaOperations.Update) is simplified to
       // Operation.WRITE/CREATE_TABLE
       // - The commit timestamp is managed by Delta Kernel automatically
+    }
+
+    /**
+     * Fails the sync if another writer committed after the snapshot for this sync was loaded.
+     * Building the transaction loads the latest snapshot again, so Kernel does not see those
+     * commits as conflicts.
+     */
+    private void validateTableUnchanged(Transaction txn) {
+      if (tableExists && txn.getReadTableVersion() != cachedSnapshot.getVersion()) {
+        throw new UpdateException(
+            String.format(
+                "The Delta table at %s changed from version %d to %d during the sync. "
+                    + "Run the sync again.",
+                basePath, cachedSnapshot.getVersion(), txn.getReadTableVersion()));
+      }
     }
 
     private Map<String, String> getConfigurationsForDeltaSync() {
