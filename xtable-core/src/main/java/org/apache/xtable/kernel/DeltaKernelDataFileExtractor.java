@@ -20,7 +20,6 @@ package org.apache.xtable.kernel;
 
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import lombok.Builder;
 
@@ -33,7 +32,6 @@ import io.delta.kernel.internal.InternalScanFileUtils;
 import io.delta.kernel.internal.ScanImpl;
 import io.delta.kernel.internal.SnapshotImpl;
 import io.delta.kernel.internal.actions.AddFile;
-import io.delta.kernel.types.StructField;
 import io.delta.kernel.types.StructType;
 import io.delta.kernel.utils.CloseableIterator;
 
@@ -97,16 +95,7 @@ public class DeltaKernelDataFileExtractor {
       String provider = ((SnapshotImpl) snapshot).getMetadata().getFormat().getProvider();
       this.fileFormat = actionsConverter.convertToFileFormat(provider);
 
-      StructType fullSchema = snapshot.getSchema(); // The full table schema
-      List<String> partitionColumns = snapshot.getPartitionColumnNames();
-
-      List<StructField> partitionFieldsStr =
-          fullSchema.fields().stream()
-              .filter(field -> partitionColumns.contains(field.getName()))
-              .collect(Collectors.toList());
-
-      StructType partitionSchema = new StructType(partitionFieldsStr);
-
+      StructType partitionSchema = DeltaKernelUtils.getPartitionSchema(snapshot);
       this.partitionFields =
           partitionExtractor.convertFromDeltaPartitionFormat(schema, partitionSchema);
 

@@ -20,14 +20,12 @@ package org.apache.xtable.kernel;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import lombok.Builder;
 
 import io.delta.kernel.Snapshot;
 import io.delta.kernel.Table;
 import io.delta.kernel.engine.Engine;
-import io.delta.kernel.types.StructField;
 import io.delta.kernel.types.StructType;
 
 import org.apache.xtable.model.InternalTable;
@@ -52,14 +50,7 @@ public class DeltaKernelTableExtractor {
     // Get schema from Delta Kernel's snapshot
     StructType schema = snapshot.getSchema();
     InternalSchema internalSchema = schemaExtractor.toInternalSchema(schema);
-    // Get partition columns
-    StructType fullSchema = snapshot.getSchema(); // The full table schema
-    List<String> partitionColumns = snapshot.getPartitionColumnNames();
-    List<StructField> partitionFieldSchemas =
-        fullSchema.fields().stream()
-            .filter(field -> partitionColumns.contains(field.getName()))
-            .collect(Collectors.toList());
-    StructType partitionSchema = new StructType(partitionFieldSchemas);
+    StructType partitionSchema = DeltaKernelUtils.getPartitionSchema(snapshot);
 
     List<InternalPartitionField> partitionFields =
         DeltaKernelPartitionExtractor.getInstance()

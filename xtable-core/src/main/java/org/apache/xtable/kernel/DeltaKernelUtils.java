@@ -18,11 +18,17 @@
  
 package org.apache.xtable.kernel;
 
+import java.util.List;
+import java.util.stream.Collectors;
+
 import lombok.experimental.UtilityClass;
 
+import io.delta.kernel.Snapshot;
 import io.delta.kernel.Table;
 import io.delta.kernel.engine.Engine;
 import io.delta.kernel.exceptions.TableNotFoundException;
+import io.delta.kernel.types.StructField;
+import io.delta.kernel.types.StructType;
 
 /**
  * Utility methods for working with Delta Kernel API.
@@ -32,6 +38,20 @@ import io.delta.kernel.exceptions.TableNotFoundException;
  */
 @UtilityClass
 public class DeltaKernelUtils {
+
+  /**
+   * Returns the partition columns of a table, in the order the table declares them. That order can
+   * differ from the order of the columns in the schema.
+   *
+   * @param snapshot the table snapshot
+   * @return the schema of the partition columns
+   */
+  static StructType getPartitionSchema(Snapshot snapshot) {
+    StructType schema = snapshot.getSchema();
+    List<StructField> partitionFields =
+        snapshot.getPartitionColumnNames().stream().map(schema::get).collect(Collectors.toList());
+    return new StructType(partitionFields);
+  }
 
   /**
    * Checks if a Delta table exists at the specified path.

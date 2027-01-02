@@ -361,6 +361,40 @@ public class ITDeltaKernelConversionSource {
   }
 
   @Test
+  void getCurrentSnapshotKeepsPartitionColumnOrderTest() {
+    // The partition columns are declared in a different order than in the schema.
+    final String tableName = GenericTable.getTableName();
+    final Path basePath = tempDir.resolve(tableName);
+    sparkSession.sql(
+        "CREATE TABLE `"
+            + tableName
+            + "` (id INT, a INT, b STRING) USING DELTA PARTITIONED BY (b, a) LOCATION '"
+            + basePath
+            + "'");
+    sparkSession.sql("INSERT INTO TABLE `" + tableName + "` VALUES (1, 10, 'x')");
+
+    InternalSnapshot snapshot = getConversionSource(tableName, basePath).getCurrentSnapshot();
+
+    List<InternalPartitionField> partitionFields = snapshot.getTable().getPartitioningFields();
+    assertEquals(
+        Arrays.asList("b", "a"),
+        partitionFields.stream()
+            .map(field -> field.getSourceField().getName())
+            .collect(Collectors.toList()));
+    assertEquals(
+        Arrays.asList(
+            PartitionValue.builder()
+                .partitionField(partitionFields.get(0))
+                .range(Range.scalar("x"))
+                .build(),
+            PartitionValue.builder()
+                .partitionField(partitionFields.get(1))
+                .range(Range.scalar(10))
+                .build()),
+        snapshot.getPartitionedDataFiles().get(0).getPartitionValues());
+  }
+
+  @Test
   void getCurrentSnapshotColumnMappingStatsTest() {
     // Column mapping enabled after data exists keeps a as the physical name of a. After renaming a
     // to a_old and re-adding a, a_old has physical name a and the new a has a col-<uuid> name.
